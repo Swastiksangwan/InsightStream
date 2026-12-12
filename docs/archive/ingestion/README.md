@@ -10,6 +10,12 @@ docs/data_ingestion_pipeline.md
 
 Use that active guide for current metadata, ratings, availability, people/credits, series refresh, health-check, and TMDb keyword preview workflows.
 
+For availability specifically, use the current
+[regional snapshot procedure](../../availability_reconciliation.md). Old combined
+availability/certification recipes here are additive and are not refresh
+reconciliation instructions. Use [protected testing](../../backend_testing.md)
+instead of archived bare-pytest or development-data fixture commands.
+
 Archived docs are kept for traceability, old implementation context, and decision history. They should not be treated as current operational instructions when they conflict with `docs/data_ingestion_pipeline.md`.
 
 Archived ingestion docs:

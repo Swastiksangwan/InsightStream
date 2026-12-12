@@ -532,12 +532,18 @@ def test_genuine_http_failures_preserve_success_and_keep_retry_policy(local_exec
     assert [d.reason for d in decisions(reference)] == [d.reason for d in failed_policy]
 
 
-def test_real_016_is_additive_transactional_idempotent_and_does_not_backfill(migration_targets, tmp_path):
+def test_real_016_is_additive_transactional_idempotent_and_does_not_backfill(migration_targets, tmp_path, monkeypatch):
     import shutil
     from scripts import migration_management as manager
     from scripts.database_snapshot import connect, snapshot
 
-    entry = migration_targets["existing"]
+    # Exercise 016 itself from an explicitly new declarative baseline. The live
+    # source can already include 016 (and later versions), so its clone must not
+    # be treated as an unmigrated historical schema.
+    from scripts.migration_database import create_sandbox
+    with monkeypatch.context() as configuration:
+        configuration.delenv("DATABASE_URL", raising=False)
+        entry = create_sandbox()
     connection = connect(entry["url"])
     root = tmp_path / "repository"
     root.mkdir()
@@ -545,6 +551,12 @@ def test_real_016_is_additive_transactional_idempotent_and_does_not_backfill(mig
         shutil.copyfile(manager.ROOT / name, root / name)
     shutil.copytree(manager.ROOT / "migrations", root / "migrations")
     try:
+        managed = root / "migrations/managed"
+        migration_016 = (managed / "016_series_collection_state.sql").read_text()
+        for path in managed.glob("*.sql"):
+            path.unlink()
+        manager.execute(connection, entry["database"], "initialize", entry["database"], root=root)
+        (managed / "016_series_collection_state.sql").write_text(migration_016)
         with connection:
             with connection.cursor() as cursor:
                 cursor.execute("INSERT INTO content(title,content_type) VALUES('016 preservation sentinel','series') RETURNING id")

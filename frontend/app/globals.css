@@ -298,7 +298,6 @@ main {
 }
 
 .hero-section p,
-.discover-hero p,
 .saved-hero p {
   max-width: 650px;
   margin: 0;
@@ -653,7 +652,7 @@ main {
   position: relative;
   min-height: 286px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(248px, 330px);
+  grid-template-columns: minmax(0, 1fr) minmax(248px, 310px);
   gap: 24px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -681,12 +680,11 @@ main {
 }
 
 .home-hero h1 {
-  max-width: 720px;
-  margin: 10px 0 12px;
+  margin: 12px 0 14px;
   color: var(--text);
-  font-size: clamp(2.45rem, 5.4vw, 4.65rem);
-  line-height: 0.98;
-  white-space: normal;
+  font-size: clamp(2.65rem, 5.55vw, 4.75rem);
+  line-height: 1;
+  text-wrap: balance;
 }
 
 .home-hero p {
@@ -2740,7 +2738,7 @@ main {
 .credits-section {
   position: relative;
   display: grid;
-  gap: 26px;
+  gap: 20px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   border-bottom: 1px solid rgba(255, 255, 255, 0.045);
   padding: 30px 0 34px;
@@ -2748,8 +2746,6 @@ main {
 
 .credits-section__header {
   max-width: 620px;
-  display: grid;
-  gap: 9px;
 }
 
 .credits-section__header h2 {
@@ -2759,13 +2755,6 @@ main {
   font-weight: 850;
   letter-spacing: 0;
   line-height: 1.08;
-}
-
-.credits-section__header p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.95rem;
-  line-height: 1.55;
 }
 
 .credits-subsection {
@@ -3856,76 +3845,149 @@ main {
   line-height: 1.4;
 }
 
-.availability-groups,
 .rating-list {
   display: grid;
   gap: 13px;
 }
 
+.availability-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .availability-region {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 650;
+  text-align: right;
+}
+
+.availability-freshness,
+.availability-fallback {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.45;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.availability-fallback {
+  margin-top: 4px;
+  color: #d3dae5;
+}
+
+.availability-groups {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
 }
 
 .availability-group {
-  border: 1px solid rgba(255, 255, 255, 0.055);
-  border-radius: 12px;
-  padding: 12px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.026), rgba(255, 255, 255, 0.01)),
-    rgba(255, 255, 255, 0.016);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.availability-group + .availability-group {
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  padding-top: 10px;
 }
 
 .availability-group h3 {
-  margin: 0 0 10px;
-  color: var(--text);
-  font-size: 0.92rem;
-  font-weight: 820;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .availability-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .availability-link {
   max-width: 100%;
   min-width: 0;
-  min-height: 29px;
+  min-height: 32px;
   display: inline-flex;
   align-items: center;
-  border: 1px solid rgba(244, 184, 96, 0.17);
-  border-radius: 999px;
-  padding: 0 10px;
-  color: #ffdca8;
-  font-size: 0.82rem;
-  font-weight: 800;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  padding: 5px 9px;
+  color: #dce2ec;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.4;
   text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  background: rgba(244, 184, 96, 0.052);
+  overflow-wrap: anywhere;
+  background: rgba(255, 255, 255, 0.035);
   transition:
     border-color 160ms ease,
     background 160ms ease,
-    color 160ms ease,
-    transform 160ms ease;
+    color 160ms ease;
 }
 
 .availability-link:hover {
   border-color: rgba(244, 184, 96, 0.45);
   color: #ffe8bf;
   background: rgba(244, 184, 96, 0.13);
-  transform: translateY(-1px);
 }
 
 .availability-link:focus-visible {
-  outline: 2px solid rgba(244, 184, 96, 0.85);
+  outline: 2px solid var(--focus);
   outline-offset: 3px;
+}
+
+.availability-empty {
+  margin: 16px 0 0;
+  color: #d3dae5;
+  font-size: 0.84rem;
+  line-height: 1.6;
+}
+
+.availability-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  margin-top: 16px;
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 0.69rem;
+  line-height: 1.6;
+}
+
+.availability-footer a {
+  display: inline-block;
+  min-height: 24px;
+  text-underline-offset: 3px;
+}
+
+.availability-footer a:hover {
+  color: #ffdca8;
+  text-decoration: underline;
+}
+
+.availability-footer a:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .availability-link,
+  .availability-footer a {
+    min-height: 44px;
+    align-content: center;
+  }
 }
 
 .rating-card {
@@ -4056,7 +4118,7 @@ main {
   }
 
   .home-hero h1 {
-    font-size: 2.28rem;
+    font-size: 2.42rem;
   }
 
   .home-hero p {
@@ -4432,7 +4494,7 @@ main {
   }
 
   .credits-section {
-    gap: 24px;
+    gap: 20px;
     padding: 26px 0 28px;
   }
 
@@ -4496,7 +4558,7 @@ main {
 
   .home-hero h1 {
     max-width: 290px;
-    font-size: 1.92rem;
+    font-size: 2.05rem;
     line-height: 1.02;
   }
 

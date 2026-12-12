@@ -2,7 +2,13 @@
 
 This folder contains current product, backend, ingestion, and future-planning documentation for InsightStream / CineLens.
 
-For ingestion work, use `docs/data_ingestion_pipeline.md` as the single source of truth. Older ingestion plans are archived after useful details are merged.
+For ingestion work, start with [the pipeline map](data_ingestion_pipeline.md).
+Domain-specific operational procedures have one owning guide, linked below;
+older plans and dated audits retain historical evidence, not current commands.
+
+Current local state, verified November 9, 2026: development and the routine test
+database have migration 016; 017 is pending. Use the new-sandbox test workflow until
+its separate deployment is approved. Do not re-baseline or reseed existing databases.
 
 ## Active Docs
 
@@ -12,8 +18,11 @@ For ingestion work, use `docs/data_ingestion_pipeline.md` as the single source o
 
 ### Setup and Testing
 
-- `backend_database_setup.md` - local PostgreSQL setup and schema/sample/index order.
+- `backend_database_setup.md` - private backup/recovery, explicit managed migrations
+  and safe provisioning of new local databases.
 - `backend_testing.md` - backend test scope, database expectations, and test file overview.
+- `availability_reconciliation.md` - current regional assess/fetch/preview/apply,
+  migration 017 deployment, frontend validation and post-apply verification.
 
 ### Ingestion
 
@@ -53,3 +62,13 @@ Archived docs are historical or superseded planning/runbook artifacts kept for t
 - `archive/ingestion/` - superseded ingestion plans, runbooks, gap analyses, and import notes.
 
 When an archived doc conflicts with an active doc, follow the active doc.
+
+## Documentation maintenance
+
+Every workflow or command change should update its owning guide and any README,
+index or quick-start that points to it in the same change set. Remove obsolete
+commands from active instructions; preserve historical findings with an explicit
+date/status notice. Distinguish read-only database checks, local file writes,
+network requests and approved database writes. Keep pending migration/approval
+requirements next to the affected commands and validate command paths/options
+against the implementation without executing unauthorized operations.

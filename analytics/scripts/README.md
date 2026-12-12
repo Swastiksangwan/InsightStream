@@ -19,12 +19,21 @@ are local/ignored artifact directories. Import commands are dry-run by default
 unless the table below states a different write flag. Provider commands require
 locally configured credentials and must never print or persist them.
 
+Current operational references:
+
+- [Regional availability](../../docs/availability_reconciliation.md): 017 pending;
+  assessment is read-only now, deployment and data apply require separate approval.
+- [Series/video refresh](../../docs/data_ingestion_pipeline.md#shared-content-refresh-orchestration):
+  016 deployed; plan current targets rather than assuming a prior top-three batch.
+- [Protected testing](../../docs/backend_testing.md): use new migration fixtures
+  while 017 is pending on the routine test database.
+
 ## Public Command Inventory
 
 For each row below, the former command was
 `python3 analytics/scripts/<Original file>`; the canonical replacement is the
-listed package-module command. All listed commands were executed with `--help`
-from the repository root during this refactor.
+listed package-module command. The original inventory was checked with `--help`
+during the refactor; newer domain commands are maintained with their owning guides.
 
 | Original file | Canonical command | Purpose | Effect | DB | TMDb/external | Default output |
 |---|---|---|---|---|---|---|
@@ -40,14 +49,18 @@ from the repository root during this refactor.
 | `reconcile_basic_metadata.py` | `python3 -m analytics.scripts.audits.reconcile_basic_metadata` | Compare seed and processed basic metadata | Read-only | No | No | `analytics/processed/tmdb/` report |
 | `build_content_refresh_plan.py` | `python3 -m analytics.scripts.refresh.build_content_refresh_plan` | Build a shared due-work plan | Read-only | Read | No | `analytics/processed/tmdb/content_refresh_plan.json` |
 | `plan_series_refresh.py` | `python3 -m analytics.scripts.refresh.plan_series_refresh` | Plan legacy-compatible series refresh targets | Read-only | Read | No | `analytics/config/series_refresh_targets.json`, run report |
-| `run_content_refresh.py` | `python3 -m analytics.scripts.refresh.run_content_refresh` | Plan/dry-run/apply scoped metadata and video refreshes | Mutates with `--apply` | Read/write | Yes unless plan-only | Refresh previews and run report under `analytics/processed/tmdb/` |
-| `refresh_content_videos.py` | `python3 -m analytics.scripts.refresh.refresh_content_videos` | Videos-only convenience entry point | Mutates with `--apply` | Read/write | Yes | Same as shared refresh runner |
+| `run_content_refresh.py` | `python3 -m analytics.scripts.refresh.run_content_refresh` | Plan/dry-run/apply scoped metadata and video refreshes | Mutates with `--apply` | Read/write | Online execution; no HTTP for plan-only or offline replay | Refresh previews and run report under `analytics/processed/tmdb/` |
+| `refresh_content_videos.py` | `python3 -m analytics.scripts.refresh.refresh_content_videos` | Videos-only convenience entry point | Mutates with `--apply` | Read/write | Online execution; no HTTP for plan-only or offline replay | Same as shared refresh runner |
+| New regional workflow | `python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --limit 3` | Select regional availability work | Read-only | Read | No | Console |
+| New regional workflow | `python3 -m analytics.scripts.refresh.refresh_availability fetch --help` | Bounded snapshot collection | Local cache/receipt files; never DB state | Read | Only with explicit `--network` | Explicit `--snapshot` path |
+| New regional workflow | `python3 -m analytics.scripts.refresh.refresh_availability preview --help` | Validate source and review deterministic changes | Read-only DB; local review file | Read | No | Explicit `--review` path |
+| New regional workflow | `python3 -m analytics.scripts.refresh.refresh_availability apply --help` | Apply exact reviewed snapshot after 017 deployment | Transactional, exact-target/digest gated | Read/write | No | Console; per-region collection state |
 | `build_tmdb_credits_preview.py` | `python3 -m analytics.scripts.ingestion.build_tmdb_credits_preview` | Build credits preview from cached TMDb responses | Artifact write | No | No | `analytics/processed/tmdb/credits_preview.json` |
 | `build_tmdb_keywords_preview.py` | `python3 -m analytics.scripts.ingestion.build_tmdb_keywords_preview` | Fetch/preview TMDb keywords | Artifact write | Read | Yes | `analytics/processed/tmdb_keywords/` |
 | `fetch_tmdb_availability_certification.py` | `python3 -m analytics.scripts.ingestion.fetch_tmdb_availability_certification` | Fetch availability and certification preview | Artifact write | No | Yes | `analytics/raw/tmdb/`, `analytics/processed/tmdb/` |
 | `fetch_tmdb_person_details.py` | `python3 -m analytics.scripts.ingestion.fetch_tmdb_person_details` | Fetch person-detail preview | Artifact write | Read | Yes | `analytics/processed/tmdb/person_details_preview.json` |
 | `fetch_tmdb_sample.py` | `python3 -m analytics.scripts.ingestion.fetch_tmdb_sample` | Fetch/reuse TMDb title details and appended videos | Artifact write | No | Yes | `analytics/raw/tmdb/`, `analytics/processed/tmdb/` |
-| `import_availability_certification_from_preview.py` | `python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview` | Import reviewed availability/certification preview | Mutates with `--apply` | Read/write | No | Console/run result; reads processed preview |
+| `import_availability_certification_from_preview.py` | `python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview` | Legacy additive combined availability/certification import; not a refresh reconciler | Mutates both domains with `--apply`; separate legacy review required | Read/write | No | Console/run result; reads old-format preview |
 | `import_content_metadata_from_preview.py` | `python3 -m analytics.scripts.ingestion.import_content_metadata_from_preview` | Import normalized title and series metadata | Mutates with `--apply` | Read/write | No | Console/run result; reads processed preview |
 | `import_content_ratings_from_preview.py` | `python3 -m analytics.scripts.ingestion.import_content_ratings_from_preview` | Import TMDb ratings from title preview | Mutates with `--apply` | Read/write | No | Console/run result; reads processed preview |
 | `import_content_videos_from_preview.py` | `python3 -m analytics.scripts.ingestion.import_content_videos_from_preview` | Import normalized video snapshots and primary choices | Mutates with `--apply` | Read/write | No | Console/run result; reads processed preview |

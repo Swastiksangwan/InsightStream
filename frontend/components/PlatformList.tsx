@@ -1,21 +1,19 @@
 import Link from "next/link";
-import type { PlatformAvailability } from "@/types/content";
+import type { AvailabilityContext, PlatformAvailability } from "@/types/content";
+import { availabilityDiscoverHref } from "@/lib/availability-region";
+import { getAvailabilityDisplay } from "@/lib/availability-display";
 
 type PlatformListProps = {
   platforms: PlatformAvailability[];
+  availability?: AvailabilityContext | null;
 };
 
 const availabilityLabels: Record<string, string> = {
   streaming: "Streaming",
   rent: "Rent",
   buy: "Buy",
-  ads: "Ad-supported",
+  ads: "Ads",
   free: "Free",
-};
-
-const regionLabels: Record<string, string> = {
-  IN: "India",
-  US: "US",
 };
 
 const platformDisplayLabels: Record<string, string> = {
@@ -33,34 +31,6 @@ function normalizePlatformDisplayName(name: string) {
   }
 
   return compactName;
-}
-
-function normalizeDiscoverAvailabilityType(availabilityType?: string | null) {
-  const normalized = availabilityType?.trim().toLowerCase();
-
-  if (normalized === "stream") {
-    return "streaming";
-  }
-
-  if (normalized === "streaming" || normalized === "rent" || normalized === "buy") {
-    return normalized;
-  }
-
-  return null;
-}
-
-function buildDiscoverHref(platform: PlatformAvailability) {
-  const params = [`platform=${encodeURIComponent(platform.name)}`];
-
-  const availabilityType = normalizeDiscoverAvailabilityType(
-    platform.availability_type,
-  );
-
-  if (availabilityType) {
-    params.push(`availability_type=${encodeURIComponent(availabilityType)}`);
-  }
-
-  return `/discover?${params.join("&")}`;
 }
 
 function groupPlatforms(platforms: PlatformAvailability[]) {
@@ -86,59 +56,37 @@ function availabilityGroupLabel(type: string, items: PlatformAvailability[]) {
   return availabilityLabels[type] || type;
 }
 
-function availabilityRegionLabel(platforms: PlatformAvailability[]) {
-  const regions = Array.from(
-    new Set(
-      platforms
-        .map((platform) => platform.region_code)
-        .filter((region): region is string => Boolean(region))
-    )
-  );
-
-  if (regions.length === 0) {
-    return null;
-  }
-
-  if (regions.length === 1) {
-    const region = regions[0];
-    return `Availability in ${regionLabels[region] || region}`;
-  }
-
-  return `Availability by region: ${regions.join(", ")}`;
-}
-
-export function PlatformList({ platforms }: PlatformListProps) {
-  if (platforms.length === 0) {
-    return (
-      <section className="detail-panel">
-        <div className="detail-panel__header">
-          <h2>Availability</h2>
-        </div>
-        <p className="detail-empty">No platform availability is listed yet.</p>
-      </section>
-    );
-  }
-
+export function PlatformList({ platforms, availability }: PlatformListProps) {
+  const display = getAvailabilityDisplay(platforms, availability);
   const groupedPlatforms = groupPlatforms(platforms);
-  const regionLabel = availabilityRegionLabel(platforms);
+  const groupOrder = ["streaming", "rent", "buy", "free", "ads"];
+  const groups = Object.entries(groupedPlatforms).sort(([left], [right]) => {
+    const rank = (type: string) => groupOrder.includes(type) ? groupOrder.indexOf(type) : groupOrder.length;
+    return rank(left) - rank(right);
+  });
 
   return (
-    <section className="detail-panel">
-      <div className="detail-panel__header">
+    <section className="detail-panel availability-panel" aria-label="Regional availability">
+      <div className="availability-header">
         <h2>Availability</h2>
-        {regionLabel ? <p className="availability-region">{regionLabel}</p> : null}
+        {display.country ? <span className="availability-region">{display.country}</span> : null}
       </div>
+      <p className="availability-freshness">
+        {display.verifiedAt ? <time dateTime={display.verifiedAt}>{display.freshness}</time> : display.freshness}
+      </p>
+      {display.fallback ? <p className="availability-fallback">{display.fallback}</p> : null}
 
-      <div className="availability-groups">
-        {Object.entries(groupedPlatforms).map(([type, items]) => (
+      {display.hasOffers ? <div className="availability-groups">
+        {groups.map(([type, items]) => (
           <div className="availability-group" key={type}>
             <h3>{availabilityGroupLabel(type, items)}</h3>
             <div className="availability-list">
               {items.map((platform) => (
                 <Link
                   className="availability-link"
-                  href={buildDiscoverHref(platform)}
+                  href={availabilityDiscoverHref(platform)}
                   key={`${platform.name}-${platform.availability_type}-${platform.region_code || "legacy"}`}
+                  aria-label={`Discover ${normalizePlatformDisplayName(platform.name)} titles${platform.region_code ? ` in ${platform.region_code}` : ""} · ${availabilityGroupLabel(type, items)}`}
                 >
                   {normalizePlatformDisplayName(platform.name)}
                 </Link>
@@ -146,7 +94,11 @@ export function PlatformList({ platforms }: PlatformListProps) {
             </div>
           </div>
         ))}
-      </div>
+      </div> : <p className="availability-empty">{display.emptyMessage}</p>}
+      <footer className="availability-footer">
+        <span><a href="https://www.justwatch.com/">JustWatch</a> via <a href="https://www.themoviedb.org/">TMDb</a></span>
+        {availability?.source_url ? <a href={availability.source_url}>Regional source <span aria-hidden="true">↗</span></a> : null}
+      </footer>
     </section>
   );
 }

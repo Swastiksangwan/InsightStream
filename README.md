@@ -55,9 +55,10 @@ Series collection success is tracked separately from lifecycle value changes.
 Local cache/credential preconditions report `blocked` without changing provider
 retry state; older compatible snapshot replays report `skipped` without data or
 fetch-state changes.
-**Development remains at baseline 0: approve/apply 016 before running the updated
-refresh workflow.** See [refresh commands and timestamp semantics](docs/data_ingestion_pipeline.md#shared-content-refresh-orchestration),
-[migration 016 deployment](docs/backend_database_setup.md#milestone-2c-migration-016)
+**Current deployment state, verified November 9:** both existing databases have
+registered baselines and migration 016. The controlled refresh for content IDs
+15, 19 and 84 was applied, preserving the November 8 source collection times.
+See [refresh commands and timestamp semantics](docs/data_ingestion_pipeline.md#shared-content-refresh-orchestration)
 and [sandbox-backed tests](docs/backend_testing.md#migration-management-checks).
 November 7 validation passed **1,075 tests / six intentional entry-point skips**;
 all four migration lifecycle wrappers passed separately. The frontend production
@@ -65,9 +66,19 @@ build passed and all development data/schema/history fingerprints were unchanged
 November 8 final-review corrections passed **1,102 tests / six intentional skips**,
 plus all four separate migration lifecycle wrappers and the frontend build.
 Migration 016 also passed rollback/idempotency and preservation checks on a fresh
-declarative schema and a full restored 200-title development copy. Both existing
-databases remain unchanged; the later approved test-only upgrade is documented in
-[database setup](docs/backend_database_setup.md#later-approved-upgrade-of-insightstream_test-to-016).
+declarative schema and a full restored 200-title development copy. Those checks
+left the existing databases unchanged at implementation time; the operator
+subsequently deployed 016, as noted above. The dated validation history is retained.
+
+Milestone 2D implements reviewed, transactional regional availability snapshot
+reconciliation, collection-state tracking and country-continuity fixes. November
+9 validation passed **1,154 backend tests / eight intentional skips** and all
+**six separate migration lifecycle tests**. Final review also ran the backend
+unit suite, 15 frontend availability/navigation tests, type checking and the
+production build. **017 is pending on both existing databases**; no availability
+refresh or 017 deployment was performed by this milestone. Use the
+[availability workflow](docs/availability_reconciliation.md) for assessment,
+bounded collection, review, separately approved apply and verification.
 
 Completed:
 
@@ -108,7 +119,8 @@ Completed:
 Next planned:
 
 - Complete and validate existing rating matches before adding more catalog titles.
-- Reconcile stale availability and stabilize repeatable ingestion/refresh workflows.
+- Review/deploy the availability reconciler and 017, resolve platform identity
+  ambiguities, then establish controlled refresh evidence.
 - Review source-signal quality and remaining schema/index differences using audit evidence.
 - Establish prerequisites for controlled catalog expansion; batches 8–10 remain un-ingested in the audited snapshot.
 
@@ -257,7 +269,10 @@ contains only 15 and must never be used to reset the enriched development databa
 Use [the safe database workflow](docs/backend_database_setup.md) for private verified
 backups and [isolated testing](docs/backend_testing.md).
 
-For a new empty database only, the declarative seed setup order is:
+The immutable declarative baseline consists of `schema.sql` and `indexes.sql`;
+`sample_data.sql` supplies optional seed records. Managed migrations bring a new
+approved database to the supported schema version. The historical three-file
+seed order was:
 
 1. `backend/schema.sql`
 2. `backend/sample_data.sql`
@@ -269,7 +284,10 @@ What each file does:
 - `sample_data.sql` creates the canonical 15-title seed data.
 - `indexes.sql` adds performance indexes.
 
-The base seed restores content, genres, platforms, ratings, summaries, external IDs, watch-state examples, and real poster/backdrop URLs for the current seeded titles.
+That seed creates content, genres, platforms, ratings, summaries, external IDs,
+watch-state examples and image URLs for 15 titles. It is not a complete current
+schema initialization or a recovery procedure. Follow the managed setup guide;
+never replay these files on an existing database.
 
 People, credits, and person biographies are imported after the base seed using analytics scripts. They are not inserted directly by `sample_data.sql`.
 
@@ -335,6 +353,18 @@ Run scripts from the repository root.
 - Does not install a scheduler; orchestration remains an explicit operator command.
 - Requires managed migration 016; normal cache reuse is bounded to verified source
   collection age under one hour. `--refresh` and `--offline` are mutually exclusive.
+
+`analytics/scripts/refresh/refresh_availability.py`
+
+- `assess` reads regional freshness and historical offer counts without HTTP or
+  database writes; it works before 017 is deployed.
+- `fetch` writes a saved source receipt/cache. Only `--network` permits HTTP;
+  `--offline` replays compatible verified cache without changing collection time.
+- `preview` uses a read-only database transaction and writes a review file.
+- `apply` consumes that exact snapshot/review, requires its digest and exact target
+  confirmation, and never refetches. It requires separately deployed 017.
+- The legacy combined availability/certification importer is not a refresh
+  reconciler. Follow the [current operator commands](docs/availability_reconciliation.md#operator-commands).
 
 `analytics/scripts/ingestion/update_posters_from_tmdb_preview.py`
 
@@ -466,18 +496,10 @@ http://localhost:3000
 
 ## 12. Testing
 
-From the repository root, prepare the dedicated local target once:
-
-```bash
-python3 backend/scripts/local_database.py prepare-test
-python3 backend/scripts/local_database.py check-test
-# Ordinary suite requires the test schema to have all approved managed versions:
-python3 backend/scripts/run_tests.py -q -rs
-```
-
-On this Milestone 2C branch, existing databases were deliberately not migrated.
-Until a separate test-schema upgrade is approved, run the full suite in a new
-sandbox instead (use the exact private configuration path printed):
+Both existing databases have migration 016. Milestone 2D adds pending migration
+017 without applying it to either existing database. **The current full-suite
+workflow uses a new sandbox**, from the repository root, until the separate
+test-schema upgrade is approved. Use the exact private configuration path printed:
 
 ```bash
 python3 backend/scripts/local_database.py migrations prepare-tests
@@ -502,8 +524,15 @@ schema. The original two migration tests' assertions run through newly created
 sandbox lifecycle checks when a private `--migration-env` is supplied; see
 [migration test preparation](docs/backend_testing.md#migration-management-checks).
 
-`prepare-test` creates only previously absent test database/role names; it refuses
-unknown existing targets. To reset fixture data explicitly, first verify the target:
+For a second developer, `python3 backend/scripts/local_database.py prepare-test`
+creates only previously absent test database/role names; it refuses unknown
+existing targets and never upgrades an existing database. See the
+[testing guide](docs/backend_testing.md) for one-time setup.
+
+After all pending test migrations have been separately approved/applied, the
+ordinary command is `python3 backend/scripts/run_tests.py -q -rs`. It currently
+fails closed on 017. Only after the test schema is current, an explicitly requested
+fixture reset uses:
 
 ```bash
 python3 backend/scripts/local_database.py check-test
@@ -513,26 +542,35 @@ python3 backend/scripts/local_database.py reset-test --confirm-reset insightstre
 This resets only the marked disposable test database. A bare pytest invocation
 without explicit test settings fails before collection. Pure tests need no database.
 
-Frontend validation remains `cd frontend` then `npm run build`.
+Frontend validation, from the repository root:
+
+```bash
+cd frontend
+npm run test:availability
+npm run typecheck
+npm run build
+```
+
+The helper tests use native TypeScript support, validated on the installed Node 26.
 See [Backend Testing](docs/backend_testing.md) for safety guarantees and commands.
 
 ## 13. Current Limitations / Not Yet Implemented
 
 - Source coverage and freshness are incomplete. The November 1 audit found 50 titles without stored IMDb ratings despite valid IDs, and 30 movies without Letterboxd ratings. Four stored Letterboxd matches required ambiguity review.
 - All 429 current rating rows and 2,515 availability rows had recorded fetch/import dates over 90 days old at the audit. Provider timestamps do not prove present-day correctness.
-- The availability importer inserts offers but does not reconcile disappeared offers or refresh existing rows. Series/video refresh has an explicit operator workflow, not an automatic scheduler.
+- The legacy availability importer remains additive. The reviewed regional snapshot reconciler supports guarded additions, updates, removals and explicit empty results, but requires separately approved migration 017 deployment. Historical availability is still unverified; existing platform mapping ambiguities require review. See [Availability reconciliation](docs/availability_reconciliation.md) for commands and safety boundaries. Series/video and availability refresh remain explicit operator workflows.
 - Individual reviews, review-source storage, and review-derived pros/cons/verdict generation are not implemented. The 15 legacy `content_summary` rows and 60 legacy `ratings` rows remain seeded compatibility data; current frontend ratings and insights use the newer contracts.
 - Authentication and user ownership enforcement are absent; personal watch actions use a demo user. Homepage rotation is deterministic, not live trending or personalization.
 - Season/episode counts are title-level metadata; there are no dedicated season/episode entities or episode-level credits. Person filmography covers only imported catalog relationships.
-- Migration tracking is implemented, but development baseline registration still requires separate approval. Four declared indexes remain absent from the live database; neither baseline registration nor this milestone repairs them.
+- Migration tracking, baseline registration and 016 are deployed. Migration 017 is pending. Four declared indexes remain absent from the live database; this milestone does not repair them.
 - Provider permissions, licensing, and attribution require review before public/commercial deployment. The frontend reads application APIs and does not fetch TMDb metadata directly.
 
 ## 14. Roadmap
 
 1. **Baseline and safety — Milestone 1 complete:** preserve the 200-title catalog, verify restorable private backups, isolate PostgreSQL tests, and document reproducible local commands. Keep these checks as the foundation for later work.
 2. **Data completeness and correctness:** validate existing IMDb/Letterboxd matches, fill supported aggregate-rating gaps, and distinguish missing data from intentionally unsupported review information. Check provenance before importing.
-3. **Pipeline stabilization:** reconcile availability additions/removals, establish freshness checks and repeatable refresh/recovery evidence, and reduce duplicated manual ingestion steps. Do not add a scheduler before refresh behavior is reliable.
-4. **Targeted architecture and schema work:** use the implemented migration checks and approval workflow, review baseline registration/index differences separately, and address demonstrated query/aggregation and maintenance problems.
+3. **Pipeline stabilization:** review and deploy migration 017 and the regional availability reconciler, resolve existing provider/platform ambiguities, and establish controlled refresh/recovery evidence. Reduce duplicated manual steps before considering a scheduler.
+4. **Targeted architecture and schema work:** use the implemented migration checks and approval workflow, review the known index differences separately, and address demonstrated query/aggregation and maintenance problems.
 5. **Controlled expansion:** require satisfactory source coverage, refresh/reconciliation, quality checks, and reproducible imports before ingesting the remaining 75 configured targets in batches 8–10 or expanding further. Ordinary tests stay independent of catalog size.
 6. **Product development:** improve discovery and compact insight usability after the foundation is reliable; add authentication/ownership before shared public use. Review ingestion and richer recommendations require separate product and provider-access decisions.
 

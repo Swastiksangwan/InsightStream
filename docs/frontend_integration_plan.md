@@ -1,5 +1,10 @@
 # InsightStream Frontend Integration Plan
 
+> This is design/implementation history. Early poster counts and backend-test
+> counts below are historical snapshots. Use [current project status](../README.md),
+> [regional availability behavior](availability_reconciliation.md#api-and-frontend-regional-behavior)
+> and [protected testing](backend_testing.md) for current contracts and commands.
+
 ## 1. Purpose
 
 This document plans how the Next.js frontend should connect to the existing FastAPI backend.

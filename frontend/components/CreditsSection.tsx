@@ -159,7 +159,6 @@ export function CreditsSection({ credits }: CreditsSectionProps) {
     <section className="credits-section" aria-label="Cast and credits">
       <div className="credits-section__header">
         <h2>Cast &amp; Crew</h2>
-        <p>Key people behind this title.</p>
       </div>
 
       <div className="credits-subsection">

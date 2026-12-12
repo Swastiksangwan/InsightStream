@@ -11,6 +11,7 @@ import {
   getPlatforms,
 } from "@/lib/api";
 import type { DiscoverContentParams } from "@/types/content";
+import { normalizeRegion } from "@/lib/availability-region";
 
 const DISCOVERY_LIMIT = 12;
 
@@ -37,7 +38,7 @@ function parseContentType(value?: string): DiscoveryFilterValues["content_type"]
 function parseAvailabilityType(
   value?: string,
 ): DiscoveryFilterValues["availability_type"] {
-  return value === "streaming" || value === "rent" || value === "buy"
+  return value === "streaming" || value === "rent" || value === "buy" || value === "free" || value === "ads"
     ? value
     : "";
 }
@@ -64,6 +65,7 @@ function buildDiscoverParams(
     content_type: filters.content_type || undefined,
     genre: filters.genre || undefined,
     platform: filters.platform || undefined,
+    region: filters.region,
     availability_type: filters.availability_type || undefined,
     sort_by: filters.sort_by,
     limit: DISCOVERY_LIMIT,
@@ -73,6 +75,7 @@ function buildDiscoverParams(
 
 function buildPageHref(filters: DiscoveryFilterValues, offset: number) {
   const params = new URLSearchParams();
+  params.set("region", filters.region);
 
   if (filters.content_type) {
     params.set("content_type", filters.content_type);
@@ -108,6 +111,7 @@ export default async function DiscoverPage({ searchParams }: DiscoverPageProps) 
     content_type: parseContentType(getSearchValue(params, "content_type")),
     genre: getSearchValue(params, "genre") || "",
     platform: getSearchValue(params, "platform") || "",
+    region: normalizeRegion(getSearchValue(params, "region")),
     availability_type: parseAvailabilityType(
       getSearchValue(params, "availability_type"),
     ),
@@ -134,10 +138,6 @@ export default async function DiscoverPage({ searchParams }: DiscoverPageProps) 
         <section className="discover-hero">
           <span className="eyebrow">Discovery</span>
           <h1>Browse movies and series with intent.</h1>
-          <p>
-            Filter the current InsightStream catalog by type, genre, platform,
-            availability, and decision signal.
-          </p>
         </section>
 
         <DiscoveryFilters
@@ -160,6 +160,7 @@ export default async function DiscoverPage({ searchParams }: DiscoverPageProps) 
 
           <ContentGrid
             items={results.items}
+            region={filters.region}
             emptyMessage="No titles match these filters yet. Try clearing one or two filters."
           />
 
@@ -209,10 +210,6 @@ export default async function DiscoverPage({ searchParams }: DiscoverPageProps) 
         <section className="discover-hero">
           <span className="eyebrow">Discovery</span>
           <h1>Browse movies and series with intent.</h1>
-          <p>
-            Filter the current InsightStream catalog by type, genre, platform,
-            availability, and decision signal.
-          </p>
         </section>
 
         <ErrorState

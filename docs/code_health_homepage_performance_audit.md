@@ -1,5 +1,10 @@
 # Code Health and Homepage Performance Audit
 
+> Historical July 12 audit and execution evidence. Its test commands and counts
+> are not the current workflow; use [protected testing](backend_testing.md) and
+> [current setup](backend_database_setup.md). Do not replay the recorded commands
+> against development. Findings below retain their original observation context.
+
 Date: 2026-07-12
 Branch: `code-health-homepage-performance-audit`
 

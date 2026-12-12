@@ -1,5 +1,9 @@
 # INSIGHTSTREAM — MILESTONE 2B: VERIFIED CATALOG DIAGNOSTICS & REFRESH LIFECYCLE AUDIT
 
+> Point-in-time November 5 evidence: schema versions, counts and recorded commands
+> below describe that audit, not the current deployment. Use [protected testing](backend_testing.md)
+> and [the current availability workflow](availability_reconciliation.md) for operations.
+
 Observation: **November 5, 2026, 19:51:54 Asia/Kolkata / 14:21:54 UTC**.
 All before/after selection comparisons use that same frozen instant. Repository
 baseline: `1de4232959ec3332698cb8317a818f8832e615d9`. Implementation branch:

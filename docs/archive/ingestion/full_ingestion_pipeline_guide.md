@@ -1,5 +1,11 @@
 # Full Metadata Ingestion Pipeline Guide
 
+> Archived historical plan/runbook. Do not execute its rebuild, import/apply or
+> test recipes as current instructions. Use the [active pipeline map](../../data_ingestion_pipeline.md),
+> [regional snapshot workflow](../../availability_reconciliation.md) and
+> [protected testing guide](../../backend_testing.md). Historical content is retained
+> for traceability and may describe features or schemas that have since changed.
+
 ## 1. Purpose
 
 This document explains how to add content to InsightStream using the current metadata ingestion pipeline.

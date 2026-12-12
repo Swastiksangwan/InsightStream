@@ -3,9 +3,11 @@
 ## Existing development data is not the seed
 
 The preserved local development database is **`insightstream_db`**: PostgreSQL
-18.3, 28 public application tables, 200 titles (109 movies / 91 series) at the
-November 2, 2026 Milestone 1 baseline. It includes imported ratings, credits,
-availability, keywords, source signals and videos.
+18.3, 29 public application tables and 200 titles (109 movies / 91 series), verified
+November 9, 2026. Both existing databases have registered baselines and managed
+016; 017 is pending and was not applied by Milestone 2D. The November 2 Milestone 1
+baseline had 28 tables, before the additive 016 table. Imported ratings, credits,
+availability, keywords, source signals and videos remain preserved.
 
 **Never DROP, reset, truncate or reseed this database to run tests or repair setup.**
 The three-file seed reconstructs only 15 titles. Keep development enrichment,
@@ -111,7 +113,8 @@ python3 backend/scripts/local_database.py fingerprint \
 ```
 
 Every comparison must be true when checking test-induced changes. Intentional
-future ingestion changes require a new approved baseline, not editing old hashes.
+approved ingestion changes require fresh integrity fingerprints/backup evidence,
+not editing old hashes or re-registering the migration baseline.
 
 Schema verification retains raw hashes and narrowly canonicalizes PostgreSQL's
 lossless `varchar[] -> text[]` literal-array cast deparser rewrite on restore.
@@ -126,15 +129,21 @@ backup destination/retention policy before treating the laptop as recoverable.
 
 ## Disposable test environment
 
+While 017 is pending, use the **new migration-fixture sandbox workflow** in
+[Backend Testing](backend_testing.md#run-tests). Do not reset or migrate the
+existing test database as a side effect of validation.
+
+One-time preparation for a new developer only:
+
 ```bash
 python3 backend/scripts/local_database.py prepare-test
 python3 backend/scripts/local_database.py check-test
-python3 backend/scripts/run_tests.py -q -rs
 ```
 
 Preparation creates only a previously absent `insightstream_test` and dedicated
 unprivileged `insightstream_test_runner` role, using the current declarative
-schema and indexes. No historical migrations run. Role credentials are generated
+schema/indexes and current managed migrations for a new target. Existing targets
+are inspected, never auto-upgraded. No historical migrations run. Role credentials are generated
 locally in private `test.env` (0600), outside Git. The test role can own/modify only
 its disposable database; permission checks require no development-table write
 or development CREATE privileges. PUBLIC access to the new test database is
@@ -144,13 +153,17 @@ An existing unknown test database/role is inspected and refused, never overwritt
 Do not put development/user data into the marked test target. Test runs reset only
 its deterministic 18-title fixture data, including after committed test failures.
 See [Backend Testing](backend_testing.md) for isolation, locks, unit-only runs,
-explicit test-data reset, and the two gated historical migration tests.
+explicit test-data reset, the two gated historical migration tests and the separate
+managed-migration lifecycle checks. After a separately approved test-only upgrade
+leaves no pending versions, use `python3 backend/scripts/run_tests.py -q -rs`.
 
 ## Migration management: baseline and history
 
 Milestone 2A adds a small Python/psycopg2 runner, using the existing installation.
 No framework, scheduler, provider request or startup migration is introduced.
-**No baseline or migration was applied to `insightstream_db` during this milestone.**
+Milestone 2A itself applied no development DDL. The operator subsequently registered
+the baseline and deployed 016. Use the current status above and the pending-017
+procedure below; do not treat the original milestone's deployment state as current.
 
 `backend/migrations/baseline.json` pins the schema/index declarations at
 `349c179`, management DDL, historical file checksums, and two separately verified
@@ -220,8 +233,10 @@ historical files immutable. New work goes in a new file, for example:
 ALTER TABLE public.content ADD COLUMN example_note text;
 ```
 
-Version 016 is now `016_series_collection_state.sql`; use version **017** next, with three-digit,
-contiguous unique versions and lowercase descriptions. The example is only
+Version 016 is `016_series_collection_state.sql`; version 017 is reserved by
+`017_availability_collection_state.sql`. The next new version is **018**; inspect
+the directory/history first and keep three-digit contiguous unique versions and
+lowercase descriptions. The example is only
 illustrative; Milestone 2A shipped no business migration. Include tests and
 deterministic fixture changes for the behavior being introduced. Do not edit an
 applied file to fix it: add a later reviewed migration.
@@ -284,8 +299,10 @@ The automated lifecycle tests perform this operation themselves.
 
 ### Later approved baseline registration and application
 
-The following development-writing commands are prepared for **later approval**.
-They were not executed during Milestone 2A. Stop application/ingestion writes for
+Baseline registration is only for a **new, unregistered, exact supported schema**.
+The current development and routine test databases already have baselines: skip
+registration and use the [pending-017 deployment procedure](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone).
+For a separately approved new environment, stop application/ingestion writes for
 the maintenance window, inspect status/preview, and take a new verified backup:
 
 ```bash
@@ -337,37 +354,16 @@ default `NO ACTION`: any future catalog-deletion tool must explicitly account fo
 this state row. No deletion feature is introduced here. The four known missing
 live indexes remain unchanged.
 
-**016 was applied only to new restricted migration sandboxes during Milestone 2C.**
-Development remains version 0, and the existing routine test DB is also unchanged.
-Use [new sandbox fixtures](backend_testing.md#migration-management-checks) to test
-this branch without upgrading either existing database. Fresh initialization
-still uses the immutable declarative baseline, then applies 016 through the ledger.
+The original November 8 validation applied 016 only in sandboxes and a restored
+verification copy. The operator subsequently deployed it to both existing
+databases, verified November 9. Its development state table now contains the
+three approved series refresh records. Do not expect an empty table or replay
+the old 016 deployment steps. Historical 28-table preservation checks remain
+valid evidence for that migration, not the current table count.
 
-For later separate approval, first inspect (read-only):
-
-```bash
-python3 backend/scripts/local_database.py migrations validate --target insightstream_db
-python3 backend/scripts/local_database.py migrations preview --target insightstream_db
-```
-
-Review the exact 016 SQL and ensure it is the **only** pending version. Take a new
-restore-verified backup in a quiet window; use its printed private manifest:
-
-```bash
-python3 backend/scripts/local_database.py backup
-MIGRATION_BACKUP="$HOME/Library/Application Support/InsightStream/backups/<new-run>/manifest.json"
-# Only after explicit approval: development DDL, no catalog import/backfill.
-python3 backend/scripts/local_database.py migrations apply \
-  --target insightstream_db --confirm-target insightstream_db \
-  --approve-development --backup-manifest "$MIGRATION_BACKUP"
-python3 backend/scripts/local_database.py migrations validate --target insightstream_db
-python3 backend/scripts/local_database.py migrations status --target insightstream_db
-```
-
-Confirm applied `[16]`, no pending versions, one new empty state table, matching
-pre-migration counts/row hashes for all 28 original tables and unchanged sequence
-values. Only the expected new table/schema signature and migration ledger row may
-differ. Do not re-register baseline 0 or replay historical SQL. Then follow the
+Current migration status is applied `[16]` with 017 pending. Follow the separate
+[017 deployment procedure](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone)
+for future approval, and the
 [bounded refresh procedure](data_ingestion_pipeline.md#shared-content-refresh-orchestration).
 Migration history proves schema execution; a backup and restore verification
 protect data. Neither substitutes for the other. Catalog growth needs neither
@@ -381,8 +377,9 @@ nontransactional fallback. After an error, inspect the SQLSTATE and unchanged
 status; correct an uncommitted pending file or prepare a reviewed forward fix.
 Recover data from the verified archive if necessary, never by blind rollback SQL.
 
-For an independently prepared test database, inspect/preview and explicitly
-register profile `declarative` (or the actual matched profile), then apply using
+For an independently prepared **unregistered** supported test database, inspect/
+preview and explicitly register the actual matched profile (`declarative` only
+when validation identifies it). Already registered targets skip registration, then apply using
 `--target insightstream_test --confirm-target insightstream_test`. Development
 approval/backup flags are not required for this disposable target. A shared pytest
 advisory lock prevents schema changes while a suite/reset is running. The runner
@@ -390,63 +387,35 @@ never auto-migrates an existing test database. Pending managed versions cause an
 early test safety failure; apply them explicitly before testing. New test database
 preparation includes managed versions before loading deterministic fixtures.
 
+### Availability collection state — pending 017
+
+Both existing databases were verified at managed version 016 on November 9, 2026.
+The 017 migration adds a regional collection-state table and nullable attribution
+link, without manufacturing freshness for existing offers. This implementation
+does not upgrade development or the routine test DB. Use new migration sandboxes
+for tests while it is pending. See the [availability operator guide](availability_reconciliation.md#operator-commands)
+for the exact separately approved deployment, preview/apply and verification
+procedure. Do not re-baseline either database or replay historical SQL.
+
 ### Later approved upgrade of insightstream_test to 016
 
-**This upgrade was not performed during Milestone 2C or its final review.**
-The existing target is the marked, restricted-role, 18-title deterministic test
-database; it is not a development-data copy. The final review verified its exact
-declarative baseline, with no ledger yet registered and only 016 pending.
+Historical milestone note: this upgrade was not performed during Milestone 2C
+implementation/final review, but the operator has since registered the protected
+test baseline and applied 016. The 18-title test database remains independent of
+development. Obsolete re-baseline/016 command recipes have been removed here.
 
-After separate explicit approval, stop all test/reset processes. From the
-repository root, inspect identity, development write-denial and exact schema:
-
-```bash
-python3 backend/scripts/local_database.py check-test
-python3 backend/scripts/local_database.py migrations status --target insightstream_test
-python3 backend/scripts/local_database.py migrations validate --target insightstream_test
-python3 backend/scripts/local_database.py migrations preview --target insightstream_test
-```
-
-Proceed only when the actual target is `insightstream_test`, owner/role is
-`insightstream_test_runner`, development write privileges are zero, the profile
-matches `declarative` and **016 is the only pending migration**. Any unknown drift,
-identity mismatch or extra pending file is a blocker. Inspect the 016 SQL before
-approval; never reset/rebuild the database to bypass a failure.
-
-```bash
-# Writes ONLY test migration history; does not replay historical SQL or reseed.
-# If this exact baseline is already registered, registration is idempotent.
-python3 backend/scripts/local_database.py migrations baseline \
-  --target insightstream_test --confirm-target insightstream_test --profile declarative
-
-# Writes ONLY the approved additive schema/history in the protected test target.
-python3 backend/scripts/local_database.py migrations apply \
-  --target insightstream_test --confirm-target insightstream_test
-
-python3 backend/scripts/local_database.py migrations validate --target insightstream_test
-python3 backend/scripts/local_database.py migrations status --target insightstream_test
-python3 backend/scripts/local_database.py check-test
-```
-
-Expect applied `[16]`, no pending versions and the existing fixture marker intact.
-The application tables/rows and sequences are preserved by the migration; the
-new state table is empty. No development approval/backup flags, development URL,
-restore or schema reset are needed. The same advisory lock prevents DDL during
-an active suite. Only after validation, resume the usual command:
-
-```bash
-python3 backend/scripts/run_tests.py -q -rs
-```
-
-That test run intentionally resets **test fixture data** before/after database
-cases, including the new managed table; it preserves migration history. It never
-uses or synchronizes development catalog records. Continue to run migration
-lifecycle tests separately in new sandboxes.
+For the current **separately approved 017 test upgrade**, use the
+[availability deployment procedure](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone).
+The ordinary protected runner is available only after all reviewed test migrations
+are applied. It intentionally resets fixture data per database case and preserves
+history. Until then use new sandbox fixtures; do not upgrade/reset the routine DB
+automatically. Lifecycle tests always use separate new sandboxes.
 
 ### Second developer, catalog growth and recovery
 
-A developer with an existing supported schema follows status → backup → matched
-baseline registration → preview/review → apply → validate. A fresh sandbox follows
+A developer with an already registered supported schema follows status → backup →
+preview/review → approved apply → validate. Only an unregistered new supported
+environment needs matched baseline registration first. A fresh sandbox follows
 initialize → validate; routine test setup uses `prepare-test`. A brand-new local
 development database still requires separately approved provisioning of the pinned
 schema/index files into a verified **empty** database, or approved restoration of a
@@ -476,5 +445,6 @@ off-machine retention still apply.
   the number of ingested titles or private processed previews.
 - Add deterministic fixture records for new behavior and keep genuine independent
   importer/commit coverage. Do not mock database behavior solely to obtain green.
-- Back up before approved imports/schema changes; record new baselines afterward.
+- Back up before approved imports/schema changes; capture fresh integrity
+  fingerprints afterward. Do not re-register migration baselines for data batches.
 - Full-catalog restoration is explicit recovery verification, not routine testing.

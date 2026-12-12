@@ -99,6 +99,17 @@ class Platform(BaseModel):
     source_name: Optional[str] = None
     source_provider_id: Optional[str] = None
     display_priority: Optional[int] = None
+    source_url: Optional[str] = None
+
+
+class AvailabilityContext(BaseModel):
+    requested_region: str
+    displayed_region: str
+    is_fallback: bool
+    last_verified_at: Optional[datetime] = None
+    successful_empty: Optional[bool] = None
+    last_status: Optional[str] = None
+    source_url: Optional[str] = None
 
 
 # Rating
@@ -278,6 +289,7 @@ class ContentDetailsResponse(BaseModel):
     content: Content
     genres: List[str]
     platforms: List[Platform]
+    availability: Optional[AvailabilityContext] = None
     ratings: RatingsResponse
     videos: List[ContentVideo]
     primary_video: Optional[ContentVideo] = None

@@ -4,6 +4,13 @@
 
 This is the canonical ingestion guide for InsightStream / CineLens.
 
+Current workflow status, verified November 9, 2026: both existing databases have
+016; 017 is pending. Availability refresh operations are owned by the
+[regional reconciliation guide](availability_reconciliation.md), including exact
+assessment, snapshot, review, approval and deployment commands. Testing is owned
+by [the protected testing guide](backend_testing.md). The old combined availability/
+certification importer remains additive and is not the availability refresh path.
+
 InsightStream stores normalized local data for detail pages, discovery, ratings, availability, certification, series lifecycle, people, and future source signals. The local PostgreSQL database is the app source of truth at runtime.
 
 External providers are used through backend/offline ingestion only:
@@ -11,13 +18,15 @@ External providers are used through backend/offline ingestion only:
 - The frontend must not call TMDb, IMDb, Letterboxd, or other provider sources directly.
 - Fetch/build scripts create raw files, processed previews, and run reports.
 - Import scripts must be reviewed in dry-run mode first.
-- Database writes happen only through scripts that support `--apply`.
+- Database writes require an explicit reviewed write operation: the script's
+  `--apply`/`--write` flag or the availability `apply` subcommand and its extra guards.
 - Do not scrape websites.
 - Do not import or summarize review text without an approved source/legal plan.
 - Local datasets such as IMDb and Letterboxd snapshots must not be committed unless explicitly intended.
 - Raw provider payloads and temporary retry artifacts should stay out of normal commits.
 
-Future ingestion updates should go into this document.
+Keep this pipeline map and its links current when ingestion changes. Maintain
+detailed domain procedures in their owning guide rather than duplicating recipes.
 
 ## 2. Current Ingestion Status
 
@@ -29,7 +38,8 @@ Future ingestion updates should go into this document.
 | Poster/backdrop update behavior | Implemented | `analytics/scripts/ingestion/update_posters_from_tmdb_preview.py`, metadata importer | Only with `--apply` | Seed poster/backdrop values exist for base titles. Current scalable imports use metadata preview fields while preserving curated conflicts unless importer policy allows update. |
 | Credits/people preview/import | Implemented | `analytics/scripts/ingestion/build_tmdb_credits_preview.py`, `analytics/scripts/ingestion/import_people_credits_from_preview.py` | Import only with `--apply` | Builds and imports top cast plus unified key crew into `people`, `person_external_ids`, and `content_people`. |
 | Person details import | Implemented | `analytics/scripts/ingestion/fetch_tmdb_person_details.py`, `analytics/scripts/ingestion/import_person_details_from_preview.py` | Import only with `--apply` | Imports missing biography, profile, known-for department, birthday, and place-of-birth fields for local people matched by provider IDs. |
-| Availability/certification import | Implemented | `analytics/scripts/ingestion/fetch_tmdb_availability_certification.py`, `analytics/scripts/ingestion/import_availability_certification_from_preview.py` | Import only with `--apply` | Imports India-focused region-aware availability and certifications. |
+| Regional availability refresh | Implemented; deployment pending 017 | `analytics/scripts/refresh/refresh_availability.py` | `apply` only, reviewed digest + exact target required | IN/US complete snapshot reconciliation, authoritative empty protection, collection state and explicit geography. See the domain guide. |
+| Legacy combined availability/certification import | Additive compatibility path | `analytics/scripts/ingestion/fetch_tmdb_availability_certification.py`, `analytics/scripts/ingestion/import_availability_certification_from_preview.py` | Both domains can change with `--apply` | Not a refresh reconciler or certification-only importer. Requires a separate legacy operation review. |
 | Series refresh planner/fetch/import | Implemented | `analytics/scripts/refresh/plan_series_refresh.py`, `analytics/scripts/ingestion/fetch_tmdb_sample.py`, `analytics/scripts/ingestion/import_content_metadata_from_preview.py` | Planner/fetch no; import only with `--apply` | Plans refresh targets for active/recent series and refreshes dynamic lifecycle/status fields. |
 | TMDb ratings import | Implemented | `analytics/scripts/ingestion/import_content_ratings_from_preview.py` | Only with `--apply` | Imports TMDb vote data from the processed metadata preview into provider-neutral ratings tables. |
 | IMDb ratings import | Implemented | `analytics/scripts/ingestion/import_imdb_ratings.py` | Only with `--apply` | Uses local official IMDb non-commercial `title.ratings.tsv`; matches only through stored IMDb external IDs. |
@@ -60,16 +70,17 @@ source .venv/bin/activate
 cd ..
 ```
 
-Database-aware scripts need `DATABASE_URL`:
+Database-aware legacy scripts need `DATABASE_URL` from the configured private
+environment. See [connection precedence](backend_database_setup.md#connection-precedence).
+The availability CLI instead requires an explicit known `--database` name and
+resolves its credentials through the existing local tooling. Do not paste real
+connection URLs or secrets into terminal commands, logs or documentation.
+
+TMDb fetch scripts need `TMDB_READ_ACCESS_TOKEN` supplied through the private
+environment. Do not type an actual token into a tracked script or an inline shell
+command that may enter history. Nonsecret fetch preferences can be exported:
 
 ```bash
-export DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/insightstream_db
-```
-
-TMDb fetch scripts need the TMDb read token:
-
-```bash
-export TMDB_READ_ACCESS_TOKEN=YOUR_TMDB_READ_ACCESS_TOKEN
 export TMDB_LANGUAGE=en-US
 export TMDB_VIDEO_LANGUAGES=en,null
 ```
@@ -87,13 +98,15 @@ Database schema/sample/index setup belongs in `docs/backend_database_setup.md`. 
 
 ## 4. Full Metadata Setup Flow
 
-Base database setup:
+This is a reference for a **separately approved new database/catalog**, not a
+rebuild procedure for the existing 200-title database. Provision and validate its
+managed schema through [the database guide](backend_database_setup.md); the raw
+15-title seed and declarative SQL alone do not reconstruct the current catalog or
+all managed versions. Never replay them on an existing database.
 
-1. Run `backend/schema.sql`.
-2. Run `backend/sample_data.sql`.
-3. Run `backend/indexes.sql`.
-
-Then run ingestion in this broad order:
+After schema preparation, the following stages illustrate dependency order.
+Network fetches and each data apply require their own approval/review; do not
+execute this entire block as an unattended script:
 
 ```bash
 # 1. Fetch/build TMDb content preview.
@@ -125,11 +138,12 @@ python3 -m analytics.scripts.ingestion.import_person_details_from_preview
 python3 -m analytics.scripts.ingestion.import_person_details_from_preview --apply
 python3 -m analytics.scripts.ingestion.import_person_details_from_preview
 
-# 8. Fetch and import availability/certification.
-python3 -m analytics.scripts.ingestion.fetch_tmdb_availability_certification
-python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview
-python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview --apply
-python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview
+# 8. Assess availability without HTTP or DB writes.
+python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --limit 3
+# After separately approved 017 deployment, follow the availability guide's
+# bounded fetch -> saved snapshot -> reviewed preview -> approved apply -> verify.
+# Certification remains a separate legacy-domain review; do not substitute the
+# additive combined importer for regional snapshot reconciliation.
 
 # 9. Import ratings.
 python3 -m analytics.scripts.ingestion.import_content_ratings_from_preview
@@ -434,48 +448,50 @@ Safety rules:
 
 ## 7. Availability and Certification Pipeline
 
-Fetch availability/certification preview:
+### Current regional availability workflow
+
+Migration 017 is pending on development and the routine test DB. Assessment is
+safe before deployment; source collection/application is an independently approved
+operation. Begin with this read-only command from the repository root:
 
 ```bash
-python3 -m analytics.scripts.ingestion.fetch_tmdb_availability_certification
+python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --limit 3
 ```
 
-Useful selection examples:
+Use the [availability operator guide](availability_reconciliation.md#operator-commands)
+for the exact later `fetch`, `preview` and `apply` commands and explicit schema/data
+approval gates. Only `fetch --network` permits HTTP. Fetch creates local files;
+preview is read-only in PostgreSQL but writes a local review; apply consumes saved
+artifacts, never refetches and requires an approved digest plus exact database name.
 
-```bash
-python3 -m analytics.scripts.ingestion.fetch_tmdb_availability_certification --priority batch_test_5
-python3 -m analytics.scripts.ingestion.fetch_tmdb_availability_certification --source-id 603
-python3 -m analytics.scripts.ingestion.fetch_tmdb_availability_certification --all
-python3 -m analytics.scripts.ingestion.fetch_tmdb_availability_certification --refresh
-```
+The complete snapshot is scoped to canonical content/TMDb movie-or-TV identity,
+source and region. All five offer categories remain distinct. Successful empty,
+missing region, incomplete response, provider failure and stale replay have
+different outcomes; only authoritative complete results can remove offers.
 
-Import availability/certification:
+Country is preserved in discovery/detail/platform navigation. Details with an
+explicit country do not silently show another country. Default fallback geography,
+unverified legacy listings and source verification times are identified. See the
+domain guide for the retained legacy list-fallback limitation and attribution.
 
-```bash
-python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview
-python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview --apply
-python3 -m analytics.scripts.ingestion.import_availability_certification_from_preview
-```
+### Legacy combined availability/certification path
 
-Current behavior:
-
-- India availability is the primary display target.
-- Availability is stored in region-aware rows, not inferred in the frontend.
-- Supported availability types include streaming, rent, buy, ads/free where provider data maps cleanly.
-- Certifications are stored with region/source information.
-- Compact `content.age_rating` may be updated safely from preferred certification data.
-- Missing availability is valid and should render as an empty state, not fake provider data.
-- Do not fall back to US availability as if it were India availability.
+`fetch_tmdb_availability_certification.py` and
+`import_availability_certification_from_preview.py` still exist for the historical
+combined flow. The importer adds/skips offers and may update certifications and
+compact age ratings; it does not reconcile availability, verify regional freshness
+or offer a certification-only flag. Old-format previews cannot authorize destructive
+refresh. Old bulk `--all`, `--refresh` and additive `--apply` recipes have been
+removed from this current refresh workflow. Any remaining legacy/certification
+operation needs a separate scope and review of its actual combined effects.
 
 ## 8. Series Refresh Workflow
 
 ### Shared content refresh orchestration
 
-**Milestone 2C deployment prerequisite:** managed migration
-`016_series_collection_state.sql` must be separately approved and applied before
-using the updated refresh planners/executor on development. It was tested only in
-new disposable sandboxes; `insightstream_db` remains at version 0. Follow
-[the migration/backup procedure](backend_database_setup.md#milestone-2c-migration-016).
+**Current prerequisite:** migration 016 is applied to both existing databases,
+verified November 9. Do not re-register their baselines or replay 016. Availability
+has its own pending 017 prerequisite and is not included in this series/video scope.
 
 The DB-backed shared planner adds video refresh readiness without replacing the
 established series rules. It paginates canonical local content/TMDb identities,
@@ -489,9 +505,10 @@ python3 -m analytics.scripts.refresh.run_content_refresh --plan-only --scope all
 # Bounded comparison: may call TMDb and write ignored caches/previews; no DB writes.
 python3 -m analytics.scripts.refresh.run_content_refresh --dry-run --scope all --limit 3
 
-# Only after reviewing the plan/previews and obtaining approval: DB writes.
-# A compatible cache from the dry run is reused if still under one hour old.
-python3 -m analytics.scripts.refresh.run_content_refresh --apply --scope all --limit 3
+# After review and approval: apply ONE exact reviewed title using its saved cache,
+# with no HTTP. Set this to that reviewed title's numeric internal ID.
+REVIEWED_CONTENT_ID="<reviewed-internal-id>"
+python3 -m analytics.scripts.refresh.run_content_refresh --apply --scope all --content-id "$REVIEWED_CONTENT_ID" --offline
 
 # Explicit force-network comparison (API calls, caches, no database writes).
 python3 -m analytics.scripts.refresh.run_content_refresh --dry-run --scope all --limit 3 --refresh
@@ -1238,14 +1255,20 @@ python3 -m analytics.scripts.audits.check_ingestion_health \
 Backend tests:
 
 ```bash
-cd backend
-python3 -m pytest
+# Pure smoke checks from the repository root; no PostgreSQL required.
+python3 backend/scripts/run_tests.py --unit-only -q
 ```
+
+The full database suite currently requires a **new migration-fixture sandbox**
+while 017 is pending. Follow [the protected test commands](backend_testing.md#run-tests);
+do not use bare pytest or run tests against development.
 
 Frontend build:
 
 ```bash
 cd frontend
+npm run test:availability
+npm run typecheck
 npm run build
 ```
 

@@ -122,7 +122,8 @@ export type DiscoverContentParams = {
   content_type?: Content["type"];
   genre?: string;
   platform?: string;
-  availability_type?: "streaming" | "rent" | "buy";
+  availability_type?: "streaming" | "rent" | "buy" | "free" | "ads";
+  region?: string;
   sort_by?: "recent" | "top_rated";
   limit?: number;
   offset?: number;
@@ -136,6 +137,17 @@ export type PlatformAvailability = {
   source_name?: string | null;
   source_provider_id?: string | null;
   display_priority?: number | null;
+  source_url?: string | null;
+};
+
+export type AvailabilityContext = {
+  requested_region: string;
+  displayed_region: string;
+  is_fallback: boolean;
+  last_verified_at?: string | null;
+  successful_empty?: boolean | null;
+  last_status?: string | null;
+  source_url?: string | null;
 };
 
 export type RatingSourceItem = {
@@ -233,6 +245,7 @@ export type ContentDetailsResponse = {
   content: Content;
   genres: string[];
   platforms: PlatformAvailability[];
+  availability?: AvailabilityContext | null;
   ratings: RatingsResponse;
   videos: ContentVideo[];
   primary_video: ContentVideo | null;

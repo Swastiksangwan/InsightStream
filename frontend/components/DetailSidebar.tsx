@@ -4,6 +4,7 @@ import { SeriesInfoPanel } from "@/components/SeriesInfoPanel";
 import { WatchActionButtons } from "@/components/WatchActionButtons";
 import type {
   PlatformAvailability,
+  AvailabilityContext,
   RatingsResponse,
   SeriesMetadata,
   WatchStatus,
@@ -14,6 +15,7 @@ type DetailSidebarProps = {
   initialStatus: WatchStatus;
   initialMessage?: string;
   platforms: PlatformAvailability[];
+  availability?: AvailabilityContext | null;
   ratings: RatingsResponse;
   seriesMetadata?: SeriesMetadata | null;
 };
@@ -23,6 +25,7 @@ export function DetailSidebar({
   initialStatus,
   initialMessage,
   platforms,
+  availability,
   ratings,
   seriesMetadata,
 }: DetailSidebarProps) {
@@ -34,7 +37,7 @@ export function DetailSidebar({
         initialMessage={initialMessage}
       />
       <SeriesInfoPanel seriesMetadata={seriesMetadata} />
-      <PlatformList platforms={platforms} />
+      <PlatformList platforms={platforms} availability={availability} />
       <RatingList ratings={ratings} />
     </aside>
   );

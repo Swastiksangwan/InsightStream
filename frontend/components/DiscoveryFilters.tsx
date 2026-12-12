@@ -8,7 +8,8 @@ export type DiscoveryFilterValues = {
   content_type: "" | "movie" | "series";
   genre: string;
   platform: string;
-  availability_type: "" | "streaming" | "rent" | "buy";
+  region: string;
+  availability_type: "" | "streaming" | "rent" | "buy" | "free" | "ads";
   sort_by: "recent" | "top_rated";
 };
 
@@ -20,6 +21,7 @@ type DiscoveryFiltersProps = {
 
 function buildDiscoverPath(filters: DiscoveryFilterValues) {
   const params = new URLSearchParams();
+  params.set("region", filters.region);
 
   if (filters.content_type) {
     params.set("content_type", filters.content_type);
@@ -71,7 +73,7 @@ export function DiscoveryFilters({
 
   function resetFilters() {
     startTransition(() => {
-      router.push("/discover");
+      router.push(`/discover?region=${filters.region}`);
     });
   }
 
@@ -93,6 +95,14 @@ export function DiscoveryFilters({
       </div>
 
       <div className="discovery-filters__grid">
+        <label>
+          <span>Availability region</span>
+          <select value={filters.region} onChange={(event) => updateFilters({ ...filters, region: event.target.value })} disabled={isPending}>
+            <option value="IN">India</option>
+            <option value="US">US</option>
+            {!["IN", "US"].includes(filters.region) ? <option value={filters.region}>{filters.region}</option> : null}
+          </select>
+        </label>
         <label>
           <span>Content Type</span>
           <select
@@ -164,6 +174,8 @@ export function DiscoveryFilters({
             <option value="streaming">Streaming</option>
             <option value="rent">Rent</option>
             <option value="buy">Buy</option>
+            <option value="free">Free</option>
+            <option value="ads">Ad-supported</option>
           </select>
         </label>
 

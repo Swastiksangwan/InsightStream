@@ -123,9 +123,9 @@ export function getHomeContent(limitPerSection = 8) {
   );
 }
 
-export function getContentDetails(contentId: number | string) {
+export function getContentDetails(contentId: number | string, region?: string) {
   return fetchFromApi<ContentDetailsResponse>(
-    buildUrl(`/content/${contentId}/details`, {}),
+    buildUrl(`/content/${contentId}/details`, { region }),
   );
 }
 

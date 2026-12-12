@@ -261,8 +261,8 @@ def get_content_by_id(content_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/content/{content_id}/details", response_model=ContentDetailsResponse)
-def get_content_details(content_id: int, db: Session = Depends(get_db)):
-    content_details = get_content_details_service(content_id, db)
+def get_content_details(content_id: int, region: Optional[str] = Query(default=None, pattern="^[A-Za-z]{2}$"), db: Session = Depends(get_db)):
+    content_details = get_content_details_service(content_id, db, region=region)
 
     if not content_details:
         raise HTTPException(status_code=404, detail="Content not found")

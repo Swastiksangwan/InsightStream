@@ -1,8 +1,11 @@
 import { cleanPublicList, cleanPublicText } from "@/lib/publicDisplay";
-import type { DecisionDisplay, DecisionDisplayFact } from "@/types/content";
+import { availabilityAccessText } from "@/lib/availability-display";
+import type { AvailabilityContext, DecisionDisplay, DecisionDisplayFact, PlatformAvailability } from "@/types/content";
 
 type DecisionDisplayCardProps = {
   display?: DecisionDisplay | null;
+  platforms?: PlatformAvailability[];
+  availability?: AvailabilityContext | null;
 };
 
 type ChipGroupProps = {
@@ -15,9 +18,11 @@ function cleanDisplayList(values?: string[], limit = 4) {
   return cleanPublicList(values, { blockPlatformNames: true }).slice(0, limit);
 }
 
-function cleanDisplayFact(fact: DecisionDisplayFact) {
+function cleanDisplayFact(fact: DecisionDisplayFact, platforms?: PlatformAvailability[], availability?: AvailabilityContext | null) {
   const label = cleanPublicText(fact.label, { blockPlatformNames: true });
-  const value = cleanPublicText(fact.value, { blockPlatformNames: true });
+  const value = label?.toLowerCase() === "access" && platforms
+    ? availabilityAccessText(platforms, availability)
+    : cleanPublicText(fact.value, { blockPlatformNames: true });
 
   if (!label || !value) {
     return null;
@@ -26,7 +31,7 @@ function cleanDisplayFact(fact: DecisionDisplayFact) {
   return { label, value };
 }
 
-function getDisplayParts(display?: DecisionDisplay | null) {
+function getDisplayParts(display?: DecisionDisplay | null, platforms?: PlatformAvailability[], availability?: AvailabilityContext | null) {
   const profile = display?.profile ?? null;
   const primaryInsight = cleanPublicText(display?.primary_insight, {
     blockPlatformNames: true,
@@ -38,7 +43,7 @@ function getDisplayParts(display?: DecisionDisplay | null) {
   const bestFor = cleanDisplayList(profile?.best_for, 2);
   const considerFirst = cleanDisplayList(profile?.consider_first, 1);
   const facts = (display?.supporting_facts ?? [])
-    .map(cleanDisplayFact)
+    .map((fact) => cleanDisplayFact(fact, platforms, availability))
     .filter((fact): fact is DecisionDisplayFact => Boolean(fact))
     .slice(0, 4);
 
@@ -54,8 +59,8 @@ function getDisplayParts(display?: DecisionDisplay | null) {
   };
 }
 
-export function hasDecisionDisplay(display?: DecisionDisplay | null) {
-  const parts = getDisplayParts(display);
+export function hasDecisionDisplay(display?: DecisionDisplay | null, platforms?: PlatformAvailability[], availability?: AvailabilityContext | null) {
+  const parts = getDisplayParts(display, platforms, availability);
 
   return Boolean(
     parts.primaryInsight ||
@@ -86,10 +91,10 @@ function ChipGroup({ label, items, variant = "muted" }: ChipGroupProps) {
   );
 }
 
-export function DecisionDisplayCard({ display }: DecisionDisplayCardProps) {
-  const parts = getDisplayParts(display);
+export function DecisionDisplayCard({ display, platforms, availability }: DecisionDisplayCardProps) {
+  const parts = getDisplayParts(display, platforms, availability);
 
-  if (!hasDecisionDisplay(display)) {
+  if (!hasDecisionDisplay(display, platforms, availability)) {
     return null;
   }
 

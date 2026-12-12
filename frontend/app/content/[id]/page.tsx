@@ -22,8 +22,10 @@ import {
 import { DEMO_USER_ID } from "@/lib/constants";
 import type { Content, WatchStatus } from "@/types/content";
 import type { ContentCreditsResponse } from "@/types/credits";
+import { normalizeRegion } from "@/lib/availability-region";
 
 type ContentDetailPageProps = {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
   params: Promise<{
     id: string;
   }>;
@@ -74,7 +76,7 @@ async function getInitialWatchState(contentId: number): Promise<InitialWatchStat
   return { status: "none", message };
 }
 
-export default async function ContentDetailPage({ params }: ContentDetailPageProps) {
+export default async function ContentDetailPage({ params, searchParams }: ContentDetailPageProps) {
   const { id } = await params;
   const contentId = Number(id);
 
@@ -90,7 +92,10 @@ export default async function ContentDetailPage({ params }: ContentDetailPagePro
   }
 
   try {
-    const details = await getContentDetails(contentId);
+    const query = await searchParams;
+    const rawRegion = query?.region;
+    const region = rawRegion ? normalizeRegion(Array.isArray(rawRegion) ? rawRegion[0] : rawRegion) : undefined;
+    const details = await getContentDetails(contentId, region);
     const [initialWatchStateResult, creditsResult] = await Promise.allSettled([
       getInitialWatchState(details.content.id),
       getContentCredits(details.content.id),
@@ -136,14 +141,15 @@ export default async function ContentDetailPage({ params }: ContentDetailPagePro
               initialStatus={initialWatchState.status}
               initialMessage={initialWatchState.message}
               platforms={details.platforms}
+              availability={details.availability}
               ratings={details.ratings}
               seriesMetadata={details.series_metadata}
             />
 
             <div className="detail-main-column detail-main-column--supporting">
-              <DecisionDisplayCard display={details.decision_layer?.display} />
-              {!hasDecisionDisplay(details.decision_layer?.display) ? (
-                <SummaryPanel summary={details.insight_summary} />
+              <DecisionDisplayCard display={details.decision_layer?.display} platforms={details.platforms} availability={details.availability} />
+              {!hasDecisionDisplay(details.decision_layer?.display, details.platforms, details.availability) ? (
+                <SummaryPanel summary={details.insight_summary} platforms={details.platforms} availability={details.availability} />
               ) : null}
               <TrailersAndTeasersSection />
               <CreditsSection credits={credits} />

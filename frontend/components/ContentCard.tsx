@@ -4,9 +4,11 @@ import Link from "next/link";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 import type { Content } from "@/types/content";
+import { contentRegionHref } from "@/lib/availability-region";
 
 type ContentCardProps = {
   content: Content;
+  region?: string;
 };
 
 function formatType(type: Content["type"]) {
@@ -25,7 +27,7 @@ function getFallbackText(title: string) {
   return initials || "IS";
 }
 
-export function ContentCard({ content }: ContentCardProps) {
+export function ContentCard({ content, region }: ContentCardProps) {
   const [showPoster, setShowPoster] = useState(Boolean(content.poster));
   const metaItems = [content.year, formatType(content.type)].filter(Boolean);
   const isLongTitle = content.title.length > 22;
@@ -41,7 +43,7 @@ export function ContentCard({ content }: ContentCardProps) {
   return (
     <Link
       className="content-card"
-      href={`/content/${content.id}`}
+      href={contentRegionHref(content.id, region)}
       aria-label={`View details for ${content.title}`}
     >
       <div className="content-card__poster">

@@ -452,6 +452,8 @@ def fetch_tmdb_json(
     request_policy: RequestPolicy | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     jitter_fn: Callable[[float, float], float] = random.uniform,
+    *,
+    response_decoder: Callable[[Any], Any] | None = None,
 ) -> dict[str, Any]:
     if requests is None:
         raise TmdbFetchError(
@@ -527,7 +529,7 @@ def fetch_tmdb_json(
         raise TmdbFetchError(f"TMDb request failed for {path}")
 
     try:
-        data = response.json()
+        data = response.json() if response_decoder is None else response_decoder(response)
     except ValueError as exc:
         raise TmdbFetchError(
             f"TMDb returned malformed JSON for {path}",
@@ -686,6 +688,7 @@ def fetch_or_reuse_json(
     offline: bool = False,
     now: datetime | None = None,
     before_network=None,
+    response_decoder: Callable[[Any], Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     # Strict policy is opt-in for refresh execution; historical ingestion keeps
     # its existing cache contract. Offline refresh replay is explicit and strict.
@@ -772,6 +775,7 @@ def fetch_or_reuse_json(
         token,
         params=params,
         request_policy=request_policy,
+        **({"response_decoder": response_decoder} if response_decoder is not None else {}),
     )
     fetched_at = datetime.now(timezone.utc).isoformat()
     save_json(raw_path, data)

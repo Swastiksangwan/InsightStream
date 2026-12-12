@@ -1,8 +1,11 @@
 import { cleanPublicList, cleanPublicText } from "@/lib/publicDisplay";
-import type { InsightSummary } from "@/types/content";
+import { availabilityAccessText } from "@/lib/availability-display";
+import type { AvailabilityContext, InsightSummary, PlatformAvailability } from "@/types/content";
 
 type SummaryPanelProps = {
   summary?: InsightSummary | null;
+  platforms?: PlatformAvailability[];
+  availability?: AvailabilityContext | null;
 };
 
 function hasInsightSummary(summary?: InsightSummary | null): summary is InsightSummary {
@@ -22,7 +25,7 @@ function hasInsightSummary(summary?: InsightSummary | null): summary is InsightS
   );
 }
 
-export function SummaryPanel({ summary }: SummaryPanelProps) {
+export function SummaryPanel({ summary, platforms, availability }: SummaryPanelProps) {
   if (!hasInsightSummary(summary)) {
     return (
       <section className="detail-panel detail-panel--wide">
@@ -43,9 +46,9 @@ export function SummaryPanel({ summary }: SummaryPanelProps) {
     .map((signal) => {
       const label = cleanPublicText(signal.label, { blockPlatformNames: true });
       const isAccessSignal = label?.toLowerCase() === "access";
-      const value = cleanPublicText(signal.value, {
-        blockPlatformNames: !isAccessSignal,
-      });
+      const value = isAccessSignal && platforms
+        ? availabilityAccessText(platforms, availability)
+        : cleanPublicText(signal.value, { blockPlatformNames: !isAccessSignal });
 
       if (!label || !value) {
         return null;

@@ -283,10 +283,29 @@ def normalize_availability_type(availability_type: str = None) -> str:
     return AVAILABILITY_TYPE_ALIASES.get(normalized, normalized)
 
 
+def availability_state_available(db: Session) -> bool:
+    # Compatible with deployed 016 until 017 is separately approved. Cache only
+    # within a request/session; no long-lived cross-migration capability cache.
+    key = "availability_state_available"
+    if key not in db.info:
+        db.info[key] = db.execute(text("SELECT to_regclass('public.content_availability_fetch_state')")).scalar_one() is not None
+    return db.info[key]
+
+
+def legacy_availability_condition(db: Session, content_sql: str, region_sql: str) -> str:
+    if not availability_state_available(db):
+        return "TRUE"
+    return f"""NOT EXISTS (SELECT 1 FROM public.content_availability_fetch_state av_state
+        WHERE av_state.content_id={content_sql} AND av_state.region_code={region_sql}
+          AND av_state.last_successful_at IS NOT NULL)"""
+
+
 def availability_filter_condition(
     include_platform: bool = True,
     include_availability_type: bool = False,
+    db: Session = None,
 ) -> str:
+    legacy_allowed = legacy_availability_condition(db, "c.id", ":availability_region") if db is not None else "TRUE"
     platform_filter = "AND p_av.name ILIKE :platform" if include_platform else ""
     legacy_platform_filter = "AND p_legacy.name ILIKE :platform" if include_platform else ""
     availability_filter = (
@@ -312,6 +331,8 @@ def availability_filter_condition(
                   {availability_filter}
             )
             OR (
+                {legacy_allowed}
+                AND
                 NOT EXISTS (
                     SELECT 1
                     FROM content_availability ca_existing
@@ -336,7 +357,8 @@ def get_region_aware_platforms(
     content_id: int,
     region_code: str,
 ) -> list[dict]:
-    platforms_query = text("""
+    source_url_column = "ca.source_url" if availability_state_available(db) else "NULL::text"
+    platforms_query = text(f"""
         SELECT
             p.name AS name,
             ca.availability_type,
@@ -344,7 +366,8 @@ def get_region_aware_platforms(
             ca.region_code,
             ca.source_name,
             ca.source_provider_id,
-            ca.display_priority
+            ca.display_priority,
+            {source_url_column} AS source_url
         FROM content_availability ca
         JOIN platforms p ON ca.platform_id = p.id
         WHERE ca.content_id = :content_id
@@ -397,14 +420,22 @@ def get_legacy_platforms(db: Session, content_id: int) -> list[dict]:
     return [dict(row) for row in platforms_result.mappings().all()]
 
 
-def get_detail_platforms(db: Session, content_id: int) -> list[dict]:
+def get_detail_platforms(db: Session, content_id: int, region: str = None) -> list[dict]:
+    selected_region = normalize_region_code(region)
     primary_platforms = get_region_aware_platforms(
         db,
         content_id,
-        DEFAULT_AVAILABILITY_REGION,
+        selected_region,
     )
     if primary_platforms:
         return primary_platforms
+
+    # Explicit country selection never silently returns another country's offers.
+    if region is not None:
+        return []
+    if not db.execute(text("SELECT " + legacy_availability_condition(db, ":id", ":region")),
+                      {"id": content_id, "region": selected_region}).scalar_one():
+        return []
 
     fallback_platforms = get_region_aware_platforms(
         db,
@@ -414,7 +445,28 @@ def get_detail_platforms(db: Session, content_id: int) -> list[dict]:
     if fallback_platforms:
         return fallback_platforms
 
+    if not db.execute(text("SELECT " + legacy_availability_condition(db, ":id", ":region")),
+                      {"id": content_id, "region": FALLBACK_AVAILABILITY_REGION}).scalar_one():
+        return []
+
     return get_legacy_platforms(db, content_id)
+
+
+def get_availability_context(db: Session, content_id: int, region: str, platforms: list[dict]) -> dict:
+    requested = normalize_region_code(region)
+    displayed = next((p.get("region_code") for p in platforms if p.get("region_code")), requested)
+    state = None
+    if availability_state_available(db):
+        state = db.execute(text("""SELECT last_successful_at,successful_empty,last_status,source_url
+            FROM public.content_availability_fetch_state
+            WHERE content_id=:id AND source_name='tmdb' AND region_code=:region"""),
+            {"id": content_id, "region": displayed}).mappings().first()
+    return {"requested_region": requested, "displayed_region": displayed,
+            "is_fallback": displayed != requested,
+            "last_verified_at": state["last_successful_at"].astimezone(timezone.utc) if state and state["last_successful_at"] else None,
+            "successful_empty": state["successful_empty"] if state else None,
+            "last_status": state["last_status"] if state else None,
+            "source_url": state["source_url"] if state else None}
 
 
 def get_display_certification(
@@ -812,10 +864,11 @@ def platform_bucket_id(name: str) -> str:
 
 
 def fetch_home_platform_bucket_defs(db: Session) -> list[dict]:
+    legacy_allowed = legacy_availability_condition(db, "cp.content_id", ":region")
     rows = sql_rows(
         db.execute(
             text(
-                """
+                f"""
                 SELECT p.name, COUNT(DISTINCT ca.content_id) AS total_content
                 FROM content_availability ca
                 JOIN platforms p ON p.id = ca.platform_id
@@ -827,6 +880,7 @@ def fetch_home_platform_bucket_defs(db: Session) -> list[dict]:
                 FROM content_platforms cp
                 JOIN platforms p ON p.id = cp.platform_id
                 WHERE cp.availability_type = 'streaming'
+                  AND {legacy_allowed}
                   AND NOT EXISTS (
                       SELECT 1
                       FROM content_availability ca
@@ -878,7 +932,8 @@ def fetch_platform_candidates(
     platform_names: list[str],
     pool_limit: int,
 ) -> list[dict]:
-    platform_condition = """
+    legacy_allowed = legacy_availability_condition(db, "c.id", ":region")
+    platform_condition = f"""
         (
             EXISTS (
                 SELECT 1
@@ -890,6 +945,8 @@ def fetch_platform_candidates(
                   AND p_av.name IN :platform_names
             )
             OR (
+                {legacy_allowed}
+                AND
                 NOT EXISTS (
                     SELECT 1
                     FROM content_availability ca_existing
@@ -934,8 +991,9 @@ def fetch_home_platforms_for_ids(db: Session, content_ids: set[int]) -> dict[int
     if not content_ids:
         return {}
 
+    legacy_allowed = legacy_availability_condition(db, "cp.content_id", ":region")
     query = text(
-        """
+        f"""
         SELECT
             ca.content_id,
             p.name,
@@ -972,6 +1030,7 @@ def fetch_home_platforms_for_ids(db: Session, content_ids: set[int]) -> dict[int
         FROM content_platforms cp
         JOIN platforms p ON p.id = cp.platform_id
         WHERE cp.content_id IN :content_ids
+          AND {legacy_allowed}
           AND NOT EXISTS (
               SELECT 1
               FROM content_availability ca_existing
@@ -1916,6 +1975,7 @@ def get_content_by_platform_service(
         availability_filter_condition(
             include_platform=True,
             include_availability_type=normalized_availability_type is not None,
+            db=db,
         )
     ]
 
@@ -1993,6 +2053,7 @@ def get_discover_content_service(
             availability_filter_condition(
                 include_platform=True,
                 include_availability_type=normalized_availability_type is not None,
+                db=db,
             )
         )
         params["platform"] = platform
@@ -2006,6 +2067,7 @@ def get_discover_content_service(
             availability_filter_condition(
                 include_platform=False,
                 include_availability_type=True,
+                db=db,
             )
         )
         params["availability_region"] = normalize_region_code(region)
@@ -2298,6 +2360,7 @@ def get_content_details_service(
     content_id: int,
     db: Session,
     include_decision_debug: bool = False,
+    region: str = None,
 ):
     content_query = text(f"""
         SELECT
@@ -2335,7 +2398,8 @@ def get_content_details_service(
     genres_rows = genres_result.mappings().all()
     genres = [row["name"] for row in genres_rows]
 
-    platforms = get_detail_platforms(db, content_id)
+    platforms = get_detail_platforms(db, content_id, region)
+    availability = get_availability_context(db, content_id, region, platforms)
 
     ratings = get_detail_ratings(db, content_id)
     video_metadata = get_content_videos(db, content_id)
@@ -2397,6 +2461,7 @@ def get_content_details_service(
         "content": content,
         "genres": genres,
         "platforms": platforms,
+        "availability": availability,
         "ratings": ratings,
         "videos": video_metadata["videos"],
         "primary_video": video_metadata["primary_video"],
