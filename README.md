@@ -75,8 +75,9 @@ reconciliation, collection-state tracking and country-continuity fixes. November
 9 validation passed **1,154 backend tests / eight intentional skips** and all
 **six separate migration lifecycle tests**. Final review also ran the backend
 unit suite, 15 frontend availability/navigation tests, type checking and the
-production build. **017 is pending on both existing databases**; no availability
-refresh or 017 deployment was performed by this milestone. Use the
+production build. Both existing databases now have **017**. On December 13,
+2026 the first approved IN reconciliation verified Netflix for Breaking Bad
+(content 7), leaving its six US offers unchanged. Use the
 [availability workflow](docs/availability_reconciliation.md) for assessment,
 bounded collection, review, separately approved apply and verification.
 
@@ -119,8 +120,8 @@ Completed:
 Next planned:
 
 - Complete and validate existing rating matches before adding more catalog titles.
-- Review/deploy the availability reconciler and 017, resolve platform identity
-  ambiguities, then establish controlled refresh evidence.
+- Review the two historical provider 614 duplicates before widening availability
+  reconciliation. Prime Video IN/119 and US/9 are confirmed regional identities.
 - Review source-signal quality and remaining schema/index differences using audit evidence.
 - Establish prerequisites for controlled catalog expansion; batches 8–10 remain un-ingested in the audited snapshot.
 
@@ -357,12 +358,12 @@ Run scripts from the repository root.
 `analytics/scripts/refresh/refresh_availability.py`
 
 - `assess` reads regional freshness and historical offer counts without HTTP or
-  database writes; it works before 017 is deployed.
+  database writes; it also works on older 016 schemas.
 - `fetch` writes a saved source receipt/cache. Only `--network` permits HTTP;
   `--offline` replays compatible verified cache without changing collection time.
 - `preview` uses a read-only database transaction and writes a review file.
 - `apply` consumes that exact snapshot/review, requires its digest and exact target
-  confirmation, and never refetches. It requires separately deployed 017.
+  confirmation, and never refetches. It requires 017.
 - The legacy combined availability/certification importer is not a refresh
   reconciler. Follow the [current operator commands](docs/availability_reconciliation.md#operator-commands).
 
@@ -496,10 +497,9 @@ http://localhost:3000
 
 ## 12. Testing
 
-Both existing databases have migration 016. Milestone 2D adds pending migration
-017 without applying it to either existing database. **The current full-suite
-workflow uses a new sandbox**, from the repository root, until the separate
-test-schema upgrade is approved. Use the exact private configuration path printed:
+Both local databases have migration 017. For routine tests, run
+`python3 backend/scripts/run_tests.py -q -rs` from the root. It resets disposable
+test data. To leave both existing databases untouched, use new fixtures instead:
 
 ```bash
 python3 backend/scripts/local_database.py migrations prepare-tests
@@ -529,9 +529,7 @@ creates only previously absent test database/role names; it refuses unknown
 existing targets and never upgrades an existing database. See the
 [testing guide](docs/backend_testing.md) for one-time setup.
 
-After all pending test migrations have been separately approved/applied, the
-ordinary command is `python3 backend/scripts/run_tests.py -q -rs`. It currently
-fails closed on 017. Only after the test schema is current, an explicitly requested
+On the current test schema an explicitly requested
 fixture reset uses:
 
 ```bash
@@ -558,18 +556,18 @@ See [Backend Testing](docs/backend_testing.md) for safety guarantees and command
 
 - Source coverage and freshness are incomplete. The November 1 audit found 50 titles without stored IMDb ratings despite valid IDs, and 30 movies without Letterboxd ratings. Four stored Letterboxd matches required ambiguity review.
 - All 429 current rating rows and 2,515 availability rows had recorded fetch/import dates over 90 days old at the audit. Provider timestamps do not prove present-day correctness.
-- The legacy availability importer remains additive. The reviewed regional snapshot reconciler supports guarded additions, updates, removals and explicit empty results, but requires separately approved migration 017 deployment. Historical availability is still unverified; existing platform mapping ambiguities require review. See [Availability reconciliation](docs/availability_reconciliation.md) for commands and safety boundaries. Series/video and availability refresh remain explicit operator workflows.
+- The legacy availability importer remains additive. The reviewed regional snapshot reconciler supports guarded additions, updates, removals and explicit empty results on 017. Offers without verified collection state remain historical; existing platform mapping ambiguities require review. See [Availability reconciliation](docs/availability_reconciliation.md) for commands and safety boundaries. Series/video and availability refresh remain explicit operator workflows.
 - Individual reviews, review-source storage, and review-derived pros/cons/verdict generation are not implemented. The 15 legacy `content_summary` rows and 60 legacy `ratings` rows remain seeded compatibility data; current frontend ratings and insights use the newer contracts.
 - Authentication and user ownership enforcement are absent; personal watch actions use a demo user. Homepage rotation is deterministic, not live trending or personalization.
 - Season/episode counts are title-level metadata; there are no dedicated season/episode entities or episode-level credits. Person filmography covers only imported catalog relationships.
-- Migration tracking, baseline registration and 016 are deployed. Migration 017 is pending. Four declared indexes remain absent from the live database; this milestone does not repair them.
+- Migration tracking, baseline registration, 016 and 017 are deployed. Four declared indexes remain absent from the live database; this milestone does not repair them.
 - Provider permissions, licensing, and attribution require review before public/commercial deployment. The frontend reads application APIs and does not fetch TMDb metadata directly.
 
 ## 14. Roadmap
 
 1. **Baseline and safety — Milestone 1 complete:** preserve the 200-title catalog, verify restorable private backups, isolate PostgreSQL tests, and document reproducible local commands. Keep these checks as the foundation for later work.
 2. **Data completeness and correctness:** validate existing IMDb/Letterboxd matches, fill supported aggregate-rating gaps, and distinguish missing data from intentionally unsupported review information. Check provenance before importing.
-3. **Pipeline stabilization:** review and deploy migration 017 and the regional availability reconciler, resolve existing provider/platform ambiguities, and establish controlled refresh/recovery evidence. Reduce duplicated manual steps before considering a scheduler.
+3. **Pipeline stabilization:** resolve provider identity ambiguities and expand controlled refresh/recovery evidence. Reduce duplicated manual steps before considering a scheduler.
 4. **Targeted architecture and schema work:** use the implemented migration checks and approval workflow, review the known index differences separately, and address demonstrated query/aggregation and maintenance problems.
 5. **Controlled expansion:** require satisfactory source coverage, refresh/reconciliation, quality checks, and reproducible imports before ingesting the remaining 75 configured targets in batches 8–10 or expanding further. Ordinary tests stay independent of catalog size.
 6. **Product development:** improve discovery and compact insight usability after the foundation is reliable; add authentication/ownership before shared public use. Review ingestion and richer recommendations require separate product and provider-access decisions.

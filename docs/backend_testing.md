@@ -1,9 +1,9 @@
 # Backend Testing Guide
 
-Current workflow, verified November 9, 2026: development and the routine test DB
-have 016; 017 is pending. Use a **new migration-fixture sandbox** for database
-validation until that upgrade is separately approved. The routine runner refuses
-pending versions before collection/reset; it never upgrades the database for you.
+Migration 017 is present on both local databases (December 13, 2026).
+The ordinary protected runner resets disposable test data. Use fresh sandbox
+fixtures to leave both databases untouched. Pending migrations still block
+ordinary database tests before reset.
 
 ## Safety boundary
 
@@ -58,7 +58,7 @@ disposable database without granting privileges over development.
 
 ## Run tests
 
-From the repository root, the current full-suite workflow is:
+From the repository root, to run the full suite without resetting routine fixtures:
 
 ```bash
 python3 backend/scripts/local_database.py migrations prepare-tests
@@ -78,17 +78,15 @@ Pure tests remain independent of PostgreSQL and pending migrations:
 python3 backend/scripts/run_tests.py --unit-only -q
 ```
 
-After **all** pending test migrations have been separately approved and applied,
-the ordinary runner and a narrowed ordinary run are:
+With the routine schema current, the ordinary runner and a narrowed ordinary run are:
 
 ```bash
 python3 backend/scripts/run_tests.py -q -rs
 python3 backend/scripts/run_tests.py backend/tests/test_search_endpoints.py -q
 ```
 
-Those ordinary commands currently fail closed on 017. Preparation does not
-upgrade an existing database; use the [approved deployment procedure](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone)
-when that separate operation is authorized.
+Preparation does not upgrade an existing database. Check migration status
+before running against an older installation.
 
 The runner removes inherited development/provider credentials from its child
 process. Explicit exported test settings override the private file, and unsafe
@@ -176,17 +174,11 @@ write-denial checks still apply; the ordinary test DB is not migrated or reset.
 Initialization rejects a nonempty/reused target. Fixture data resets and the test
 advisory lock apply to the sandbox; migration DDL also respects that lock.
 
-At Milestone 2C implementation time the existing test DB retained its original
-schema. The operator has since upgraded both existing databases to 016.
-Milestone 2D leaves **017 pending** on both; the ordinary runner intentionally
-fails closed until its separate test-only upgrade is approved. Use the new
-sandbox mode above meanwhile; unit-only testing remains independent of PostgreSQL.
-The [availability guide](availability_reconciliation.md#operator-commands) contains
-017 deployment and focused test commands. The two new 017 lifecycle cases run
-separately with `--migration-only`, alongside the four existing lifecycle cases;
-fixture-suite skips do not mean these assertions were removed.
-The old 016-only upgrade is now historical. Restore the ordinary runner only
-through the separately approved [current 017 deployment](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone).
+The existing databases are already at 017. The two 017 lifecycle tests and
+four earlier migration cases are gated separately. The live 017 lifecycle case
+expects a pre-017 schema clone. A newly prepared clone of upgraded development
+already has 017, so it cannot serve as that precondition. Do not downgrade
+either database to run this historical case.
 Do not re-register an existing baseline or replay 016.
 
 Run lifecycle checks **separately**, with a new configuration (do not use

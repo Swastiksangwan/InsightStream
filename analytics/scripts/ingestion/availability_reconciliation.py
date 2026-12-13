@@ -18,6 +18,11 @@ from app.core.database_safety import LOCAL_HOSTS
 LOCK_NAMESPACE = 182736453
 SCOPE = "content_id=:id AND source_name='tmdb' AND region_code=:region"
 
+# TMDb movie directories verified 2026-12-13. No other Prime aliases are authorized.
+PRIME_NAME = "amazon prime video"
+PRIME_IDS = frozenset({"119", "9"})
+REVIEWED_PRIME_PAIRS = frozenset({("IN", "119"), ("US", "9")})
+
 
 def target_name(database_url):
     url = make_url(database_url)
@@ -53,18 +58,33 @@ def match_content(conn, item):
         raise SnapshotError("Canonical TMDb identity/namespace mismatch; no title-name fallback")
 
 
-def platform_bindings(conn, offers):
+def platform_bindings(conn, offers, region, *, existing=()):
     """Use provider ID first, then an unambiguous name. Never rename a platform.
 
     Existing availability rows supply the current provider-ID mapping. Conflicts
     require review; a name match must not collapse two different provider IDs.
     """
     rows = [dict(r) for r in conn.execute(text("""SELECT p.id,p.name,p.platform_type,
-        ARRAY(SELECT DISTINCT a.source_provider_id FROM public.content_availability a
-              WHERE a.platform_id=p.id AND a.source_name='tmdb' AND a.source_provider_id IS NOT NULL
-              ORDER BY a.source_provider_id) provider_ids
-        FROM public.platforms p ORDER BY p.id""")).mappings()]
-    bindings, evidence, names = {}, {}, {}
+        COALESCE(jsonb_agg(DISTINCT jsonb_build_array(a.region_code,a.source_provider_id)
+            ORDER BY jsonb_build_array(a.region_code,a.source_provider_id))
+            FILTER (WHERE a.id IS NOT NULL), '[]'::jsonb) AS pairs
+        FROM public.platforms p LEFT JOIN public.content_availability a
+          ON a.platform_id=p.id AND a.source_name='tmdb'
+        GROUP BY p.id ORDER BY p.id""")).mappings()]
+    for row in rows:
+        row["provider_ids"] = sorted({p for _, p in row["pairs"] if p is not None})
+    # A missing provider in a new response can authorize deletion. Validate
+    # stored mappings too, even for an explicitly empty regional snapshot.
+    evidence = {}
+    for current in existing:
+        pid = current["source_provider_id"]
+        matches = [r for r in rows if pid in r["provider_ids"]]
+        if not pid or len(matches) != 1 or matches[0]["id"] != current["platform_id"]:
+            raise SnapshotError("Missing or ambiguous existing platform mapping")
+        check_provider(rows, matches[0], pid, matches[0]["name"].strip().casefold(), region)
+        evidence[pid] = matches[0]
+
+    bindings, names = {}, {}
     for offer in offers:
         pid, name = offer["source_provider_id"], offer["provider_name"].casefold()
         if pid in bindings:
@@ -72,18 +92,36 @@ def platform_bindings(conn, offers):
                 raise SnapshotError("Provider ID has conflicting names within the snapshot")
             continue
         by_id = [r for r in rows if pid in r["provider_ids"]]
-        by_name = [r for r in rows if r["name"].casefold() == name]
+        by_name = [r for r in rows if r["name"].strip().casefold() == name]
         if len(by_id) > 1 or len(by_name) > 1 or (by_id and by_name and by_id[0]["id"] != by_name[0]["id"]):
             raise SnapshotError("Ambiguous/duplicate platform mapping")
         selected = (by_id or by_name or [None])[0]
-        if selected and (selected["platform_type"] != "ott" or set(selected["provider_ids"]) - {pid}):
-            raise SnapshotError("Platform is assigned to a different provider/source type")
+        check_provider(rows, selected, pid, name, region)
         bindings[pid] = selected["id"] if selected else "new:" + name
         evidence[pid] = selected
         names[pid] = name
     if len(set(bindings.values())) != len(bindings):
         raise SnapshotError("Different provider IDs resolve to the same platform")
     return bindings, evidence
+
+
+def check_provider(rows, selected, pid, name, region):
+    """Only explicitly reviewed TMDb territory/ID pairs may share the Prime name."""
+    if selected and selected["platform_type"] != "ott":
+        raise SnapshotError("Expected an OTT platform")
+    if pid in PRIME_IDS or name == PRIME_NAME:
+        if name != PRIME_NAME or pid not in PRIME_IDS or (region, pid) not in REVIEWED_PRIME_PAIRS:
+            raise SnapshotError("Unverified regional Amazon Prime Video identity")
+        canonical = [r for r in rows if r["name"].strip().casefold() == PRIME_NAME]
+        if len(canonical) != 1 or selected != canonical[0]:
+            raise SnapshotError("Missing or ambiguous Amazon Prime Video platform")
+        if any(r != selected and PRIME_IDS.intersection(r["provider_ids"]) for r in rows):
+            raise SnapshotError("Conflicting Amazon Prime Video mapping")
+        if any(tuple(pair) not in REVIEWED_PRIME_PAIRS for pair in selected["pairs"]):
+            raise SnapshotError("Conflicting regional Amazon Prime Video mapping")
+    elif selected and (selected["name"].strip().casefold() == PRIME_NAME
+                       or any(stored != pid for _, stored in selected["pairs"])):
+        raise SnapshotError("Platform is assigned to a different provider/source type")
 
 
 def validate_collection_order(state, collected, snapshot_sha256):
@@ -112,7 +150,8 @@ def inspect_scope(conn, item):
     collected = normalized.get("collected")
     snapshot_sha256 = digest(item)
     validate_collection_order(state, collected, snapshot_sha256)
-    bindings, evidence = platform_bindings(conn, normalized["offers"])
+    bindings, evidence = platform_bindings(conn, normalized["offers"], item["region_code"],
+                                           existing=existing if normalized["outcome"] != "failed" else ())
     desired = {}
     for offer in normalized["offers"]:
         key = (bindings[offer["source_provider_id"]], offer["availability_type"])

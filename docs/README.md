@@ -6,9 +6,9 @@ For ingestion work, start with [the pipeline map](data_ingestion_pipeline.md).
 Domain-specific operational procedures have one owning guide, linked below;
 older plans and dated audits retain historical evidence, not current commands.
 
-Current local state, verified November 9, 2026: development and the routine test
-database have migration 016; 017 is pending. Use the new-sandbox test workflow until
-its separate deployment is approved. Do not re-baseline or reseed existing databases.
+Development and the routine test database both have migration 017 (verified
+December 13, 2026). Use fresh sandbox fixtures when the routine test database
+must stay unchanged. Do not re-baseline or reseed existing databases.
 
 ## Active Docs
 

@@ -358,6 +358,12 @@ def test_database_enforces_preview_read_only(db_session, catalog_item, monkeypat
 
 def test_interrupted_batch_retries_only_unfinished_scope(db_session, catalog_item, monkeypatch):
     apply(catalog_item)
+    # The shared fixture reuses a placeholder ID for unrelated services.
+    # Give the second movie's existing offer a unique binding so the test
+    # reaches the intended interruption after the removal.
+    db_session.execute(text("""UPDATE content_availability SET source_provider_id='8'
+        WHERE platform_id=(SELECT id FROM platforms WHERE name='Netflix')"""))
+    db_session.commit()
     second = db_session.execute(text("""SELECT c.id,e.external_id FROM content c JOIN external_ids e ON e.content_id=c.id
         WHERE c.content_type='movie' AND c.id<>:id AND e.source_name='tmdb' ORDER BY c.id LIMIT 1"""), {"id": catalog_item["content_id"]}).one()
     item = snapshot(second[0], int(second[1]))
@@ -443,3 +449,143 @@ def test_cached_success_cannot_clear_a_newer_provider_failure():
         with pytest.raises(SnapshotError, match="newer provider attempt"):
             reconciler.validate_collection_order(previous, collected, "different snapshot")
     reconciler.validate_collection_order(previous, failed + timedelta(seconds=1), "new snapshot")
+
+
+@pytest.fixture
+def prime_platform(db_session):
+    platform = db_session.execute(text("""INSERT INTO platforms(name,platform_type)
+        VALUES ('Amazon Prime Video','ott') RETURNING id""")).scalar_one()
+    db_session.commit()
+    return platform
+
+
+def provider_item(item, region, pid, name="Amazon Prime Video"):
+    return snapshot(item["content_id"], item["tmdb_id"], region=region,
+                    offers={"flatrate": [{"provider_id": pid, "provider_name": name}]})
+
+
+def test_unconfirmed_prime_pairs_blocked(db_session, catalog_item, prime_platform, monkeypatch):
+    assert reconciler.REVIEWED_PRIME_PAIRS == {("IN", "119"), ("US", "9")}
+    monkeypatch.setattr(reconciler, "REVIEWED_PRIME_PAIRS", frozenset())
+    before = persisted(db_session)
+    for region, pid in (("IN", 119), ("US", 9)):
+        with pytest.raises(SnapshotError, match="Unverified"):
+            apply(provider_item(catalog_item, region, pid))
+    assert persisted(db_session) == before
+
+
+def test_regional_prime_ids_preserved(db_session, catalog_item, prime_platform):
+    for region, pid in (("IN", 119), ("US", 9)):
+        receipt = provider_item(catalog_item, region, pid)
+        assert apply(receipt)["counts"]["added"] == 1
+        receipt["provenance"]["fetched_at"] = "2026-08-02T12:00:00Z"
+        rewrite(receipt, lambda b: b["results"][region]["flatrate"][0].update(display_priority=7))
+        assert apply(receipt)["counts"]["updated"] == 1
+        assert apply(receipt)["execution"] == "already_applied"
+    assert db_session.execute(text("""SELECT region_code, source_provider_id, display_priority
+        FROM content_availability WHERE platform_id=:p ORDER BY 1"""),
+        {"p": prime_platform}).all() == [("IN", "119", 7), ("US", "9", 7)]
+
+
+@pytest.mark.parametrize("region,pid,name", [
+    ("IN", 9, "Amazon Prime Video"), ("US", 119, "Amazon Prime Video"),
+    ("IN", 119, "Amazon Video"), ("US", 9, "Prime Video"),
+    ("IN", 2100, "Amazon Prime Video"), ("US", 9, "Amazon Prime Video with Ads"),
+])
+def test_prime_identity_conflict_rejected(db_session, catalog_item, prime_platform,
+                                          region, pid, name):
+    before = persisted(db_session)
+    with pytest.raises(SnapshotError):
+        apply(provider_item(catalog_item, region, pid, name))
+    assert persisted(db_session) == before
+
+
+def test_prime_requires_canonical_platform(db_session, catalog_item):
+    with pytest.raises(SnapshotError, match="Missing"):
+        apply(provider_item(catalog_item, "IN", 119))
+
+
+def test_distinct_amazon_services(db_session, catalog_item, prime_platform):
+    variants = {9: "Amazon Prime Video", 10: "Amazon Video", 2100: "Amazon Prime Video with Ads",
+                613: "Amazon Prime Video Free with Ads"}
+    item = snapshot(catalog_item["content_id"], catalog_item["tmdb_id"], region="US",
+                    offers={"flatrate": [{"provider_id": k, "provider_name": v} for k, v in variants.items()]})
+    assert apply(item)["counts"]["added"] == 4
+    rows = db_session.execute(text("""SELECT source_provider_id,p.name FROM content_availability a
+        JOIN platforms p ON a.platform_id=p.id WHERE content_id=:id AND region_code='US'"""),
+        {"id": catalog_item["content_id"]}).all()
+    assert {int(pid): name for pid, name in rows} == variants
+
+
+@pytest.mark.parametrize("wrong_platform", [True, False])
+def test_prime_rejects_conflicting_stored_sibling(db_session, catalog_item, prime_platform, wrong_platform):
+    db_session.execute(text("""INSERT INTO content_availability
+        (content_id,platform_id,region_code,availability_type,source_name,source_provider_id)
+        SELECT :id,id,:region,'buy','tmdb','9' FROM platforms WHERE name=:name"""),
+        {"id": catalog_item["content_id"], "region": "US" if wrong_platform else "IN",
+         "name": "Netflix" if wrong_platform else "Amazon Prime Video"})
+    db_session.commit()
+    before = persisted(db_session)
+    with pytest.raises(SnapshotError):
+        apply(provider_item(catalog_item, "IN", 119))
+    assert persisted(db_session) == before
+
+
+def test_ambiguous_removal_blocked_even_for_empty(db_session, catalog_item):
+    apply(catalog_item)
+    db_session.execute(text("""INSERT INTO content_availability
+        (content_id,platform_id,region_code,availability_type,source_name,source_provider_id)
+        SELECT :id,id,'US','buy','tmdb','90001' FROM platforms WHERE name='Netflix'"""),
+        {"id": catalog_item["content_id"]})
+    db_session.commit()
+    before = persisted(db_session)
+    empty = snapshot(catalog_item["content_id"], catalog_item["tmdb_id"],
+                     offers={k: [] for k in GROUPS}, collected="2026-08-02T00:00:00Z")
+    with pytest.raises(SnapshotError, match="ambiguous"):
+        apply(empty)
+    assert persisted(db_session) == before
+    failure = deepcopy(empty)
+    failure.update(outcome="failed", attempted_at="2026-08-02T00:00:00Z")
+    failure["provenance"]["response_status"] = 429
+    failure.pop("raw_response")
+    apply(failure)
+    assert state(db_session, failure)["last_status"] == "failed"
+    assert persisted(db_session)["content_availability"] == before["content_availability"]
+
+
+def test_breaking_bad_netflix_india_preserves_us(db_session, content_id_by_title):
+    cid = content_id_by_title("Breaking Bad")
+    db_session.execute(text("""UPDATE content_availability SET source_provider_id='8'
+        WHERE platform_id=(SELECT id FROM platforms WHERE name='Netflix')"""))
+    db_session.commit()
+    for region in ("US", "IN"):
+        item = snapshot(cid, 1396, region=region,
+                        offers={"flatrate": [{"provider_id": 8, "provider_name": "Netflix", "display_priority": 1}]})
+        item["content_type"] = "series"
+        path = "/tv/1396/watch/providers"
+        item["provenance"].update(request_path=path, request_signature=build_request_signature(path, None))
+        rewrite(item, lambda b: b["results"][region].update(
+            link=f"https://www.themoviedb.org/tv/1396-breaking-bad/watch?locale={region}"))
+        assert apply(item)["counts"]["added"] == 1
+        if region == "US":
+            us_before = [a for a in persisted(db_session)["content_availability"] if a["region_code"] == "US"]
+    assert apply(item)["execution"] == "already_applied"
+    assert [a for a in persisted(db_session)["content_availability"] if a["region_code"] == "US"] == us_before
+
+
+def test_review_binds_removed_provider_territories(db_session, catalog_item):
+    apply(catalog_item)
+    empty = snapshot(catalog_item["content_id"], catalog_item["tmdb_id"], offers={k: [] for k in GROUPS},
+                     collected="2026-08-02T00:00:00Z")
+    url = os.environ["TEST_DATABASE_URL"]
+    report = document(reconcile(url, empty))
+    db_session.execute(text("""INSERT INTO content_availability
+        (content_id,platform_id,region_code,availability_type,source_name,source_provider_id)
+        SELECT :id,id,'US','buy','tmdb','90001' FROM platforms WHERE name='Synthetic Stream'"""),
+        {"id": catalog_item["content_id"]})
+    db_session.commit()
+    before = persisted(db_session)
+    with pytest.raises(SnapshotError, match="stale"):
+        reconcile(url, empty, apply=True, approved=report, approval_sha256=digest(report),
+                  confirmation=report["database"])
+    assert persisted(db_session) == before

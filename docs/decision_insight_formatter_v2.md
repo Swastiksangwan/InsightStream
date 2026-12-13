@@ -824,7 +824,7 @@ python3 -m analytics.scripts.audits.explain_decision_insight --title "The Crown"
 # Pure semantic regression catalog, from the repository root.
 python3 backend/scripts/run_tests.py --unit-only backend/tests/test_decision_insight_semantic_catalog.py -q
 
-# Full backend suite while 017 is pending: new sandbox, not bare pytest.
+# Full backend suite in a new sandbox to preserve routine test data.
 python3 backend/scripts/local_database.py migrations prepare-tests
 MIGRATION_CHECKS="$HOME/Library/Application Support/InsightStream/migration-checks/<printed-run>.json"
 python3 backend/scripts/run_tests.py --migration-env "$MIGRATION_CHECKS" --migration-fixtures -q -rs

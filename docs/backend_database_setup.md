@@ -3,9 +3,9 @@
 ## Existing development data is not the seed
 
 The preserved local development database is **`insightstream_db`**: PostgreSQL
-18.3, 29 public application tables and 200 titles (109 movies / 91 series), verified
-November 9, 2026. Both existing databases have registered baselines and managed
-016; 017 is pending and was not applied by Milestone 2D. The November 2 Milestone 1
+18.3, 30 public application tables and 200 titles (109 movies / 91 series), verified
+December 13, 2026. Both local databases have registered baselines and managed
+016 and 017. The November 2 Milestone 1
 baseline had 28 tables, before the additive 016 table. Imported ratings, credits,
 availability, keywords, source signals and videos remain preserved.
 
@@ -129,7 +129,7 @@ backup destination/retention policy before treating the laptop as recoverable.
 
 ## Disposable test environment
 
-While 017 is pending, use the **new migration-fixture sandbox workflow** in
+To preserve existing test data, use the **new migration-fixture sandbox workflow** in
 [Backend Testing](backend_testing.md#run-tests). Do not reset or migrate the
 existing test database as a side effect of validation.
 
@@ -162,8 +162,7 @@ leaves no pending versions, use `python3 backend/scripts/run_tests.py -q -rs`.
 Milestone 2A adds a small Python/psycopg2 runner, using the existing installation.
 No framework, scheduler, provider request or startup migration is introduced.
 Milestone 2A itself applied no development DDL. The operator subsequently registered
-the baseline and deployed 016. Use the current status above and the pending-017
-procedure below; do not treat the original milestone's deployment state as current.
+the baseline and deployed 016 and 017. Use the current status above.
 
 `backend/migrations/baseline.json` pins the schema/index declarations at
 `349c179`, management DDL, historical file checksums, and two separately verified
@@ -301,7 +300,7 @@ The automated lifecycle tests perform this operation themselves.
 
 Baseline registration is only for a **new, unregistered, exact supported schema**.
 The current development and routine test databases already have baselines: skip
-registration and use the [pending-017 deployment procedure](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone).
+registration and verify current status.
 For a separately approved new environment, stop application/ingestion writes for
 the maintenance window, inspect status/preview, and take a new verified backup:
 
@@ -361,9 +360,8 @@ three approved series refresh records. Do not expect an empty table or replay
 the old 016 deployment steps. Historical 28-table preservation checks remain
 valid evidence for that migration, not the current table count.
 
-Current migration status is applied `[16]` with 017 pending. Follow the separate
-[017 deployment procedure](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone)
-for future approval, and the
+Current migration status is applied `[16, 17]` with nothing pending. See the
+[availability guide](availability_reconciliation.md#operator-commands) and
 [bounded refresh procedure](data_ingestion_pipeline.md#shared-content-refresh-orchestration).
 Migration history proves schema execution; a backup and restore verification
 protect data. Neither substitutes for the other. Catalog growth needs neither
@@ -387,29 +385,14 @@ never auto-migrates an existing test database. Pending managed versions cause an
 early test safety failure; apply them explicitly before testing. New test database
 preparation includes managed versions before loading deterministic fixtures.
 
-### Availability collection state — pending 017
+### Availability collection state — deployed 017
 
-Both existing databases were verified at managed version 016 on November 9, 2026.
-The 017 migration adds a regional collection-state table and nullable attribution
-link, without manufacturing freshness for existing offers. This implementation
-does not upgrade development or the routine test DB. Use new migration sandboxes
-for tests while it is pending. See the [availability operator guide](availability_reconciliation.md#operator-commands)
-for the exact separately approved deployment, preview/apply and verification
-procedure. Do not re-baseline either database or replay historical SQL.
-
-### Later approved upgrade of insightstream_test to 016
-
-Historical milestone note: this upgrade was not performed during Milestone 2C
-implementation/final review, but the operator has since registered the protected
-test baseline and applied 016. The 18-title test database remains independent of
-development. Obsolete re-baseline/016 command recipes have been removed here.
-
-For the current **separately approved 017 test upgrade**, use the
-[availability deployment procedure](availability_reconciliation.md#later-approved-deployment--not-executed-by-this-milestone).
-The ordinary protected runner is available only after all reviewed test migrations
-are applied. It intentionally resets fixture data per database case and preserves
-history. Until then use new sandbox fixtures; do not upgrade/reset the routine DB
-automatically. Lifecycle tests always use separate new sandboxes.
+Both existing databases have 017. The migration added a regional collection-state
+table and nullable attribution link without backfilling historical success.
+See the [operator guide](availability_reconciliation.md#operator-commands).
+Do not re-baseline either database or replay historical SQL. The ordinary
+protected runner resets the 18-title routine test fixtures per database case.
+Use new sandboxes for lifecycle checks and when routine fixtures must be preserved.
 
 ### Second developer, catalog growth and recovery
 

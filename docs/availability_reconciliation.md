@@ -2,11 +2,17 @@
 
 ## Scope and deployment boundary
 
-This is an operator-driven, bounded refresh workflow. Migration **017 is pending**;
-neither `insightstream_db` nor `insightstream_test` was upgraded during this work.
-The application remains compatible with 016. Reconciliation refuses a target
-without 017 and its matching managed-history checksum. There is no scheduler,
-automatic provider request, development apply, platform repair, or catalog expansion.
+Both local databases have managed versions 016 and **017** (verified December
+13, 2026). Do not re-baseline or reapply either migration. Development has
+200 titles, 104 platforms, 2,515 offers and one verified availability scope.
+The approved Breaking Bad collection (7, TV 1396, IN) at
+`2026-12-13T05:24:07.715408+00:00` updated Netflix offer 177 (provider 8,
+platform 1) from priority 0 to 1 and stored its regional attribution link.
+Repeating the preview returned one unchanged offer and no mutations. The six US
+rows exactly match the pre-apply verification copy. No US state was created.
+The three series collection states remain intact. Reconciliation is manual and
+requires 017 with a matching managed-history checksum. Collection and application
+are separate operator decisions.
 
 Development inspection on November 9, 2026 verified 200 titles (109 movies,
 91 series), 2,515 availability rows (714 IN, 1,801 US; all TMDb), and history
@@ -111,8 +117,8 @@ whole regional operation before writes. A genuinely new provider creates one
 platform, shared by that provider's distinct streaming/rent/buy/free/ads offers.
 
 Existing data has provider ID **614 mapped to two platform IDs**, and platform IDs
-**65 and 68 each associated with two provider IDs**. These are review blockers for
-affected snapshots, not authorization to merge/remap catalog records. The current
+**65 and 68 each associated with two provider IDs**. Only the reviewed Prime
+territorial pairs on 68 can share that platform. The current
 offer-derived mapping does not retain historical aliases once every corresponding
 offer disappears; review provider renames/identity conflicts rather than guessing.
 A dedicated platform identity registry is deferred until that need is demonstrated.
@@ -123,8 +129,95 @@ A dedicated platform identity registry is deferred until that need is demonstrat
 | 80, VI movies and tv | 614 | 30 |
 | 68, Amazon Prime Video | 119 / 9 | 40 / 19 |
 
-These are observed database mappings, not a determination of which identity is
-correct. Source verification and a reviewed correction are still required.
+### Provider identity review — December 13, 2026
+
+Four successful TMDb responses supersede the earlier transport failures.
+Both v2 IN movie receipts list VI movies and tv (614) and JioHotstar (2336)
+together under streaming. The IN movie directory independently confirms both
+names. The historical June 23 preview at `779971b` recorded 614 as VI for both
+films. The issue is the duplicate assignment of 614 to JioHotstar, even though
+there is now a genuine JioHotstar offer for each movie. No current absence is
+used as evidence of a historical identity error.
+
+| GET under /3 | UTC on December 13 | Verified identities |
+|---|---|---|
+| /movie/447365/watch/providers | 06:35:12.285955 | IN 614, 2336 streaming, 192 rent and buy |
+| /movie/1022789/watch/providers | 06:35:13.821947 | IN 614, 2336 streaming, 192 rent and buy |
+| /watch/providers/movie?watch_region=IN | 06:35:15.442882 | 119 Amazon Prime Video, 614 VI movies and tv, 2336 JioHotstar |
+| /watch/providers/movie?watch_region=US | 06:35:17.080355 | 9 Amazon Prime Video |
+
+Only TMDb IN/119 and US/9 may share one unambiguous Amazon Prime Video OTT
+platform. Each offer retains its own provider ID. An unexpected pair, missing
+canonical platform, conflicting name or ID assigned elsewhere blocks the scope.
+Amazon Video and the two ad-supported variants remain separate. Display aliases
+do not establish ingestion identity. Disney+ Hotstar and JioCinema remain
+independent legacy records.
+
+The guard checks both incoming and existing TMDb mappings, including offers
+omitted from an authoritative empty response. Failure receipts keep their
+independent failure-state behavior. Regenerate outstanding previews because
+the review now binds regional identity evidence. Historical compatibility rose
+from 262/379 to 304/379 nonempty scopes on unchanged data. The remaining 75 IN
+scopes passed only after a rollback-only repair rehearsal. These counts measure
+identity compatibility, not real-time availability.
+
+### One-time historical duplicate repair — separate approval required
+
+| Content | Remove on 65 | Preserve on 80 | Provider | Region/type |
+|---|---:|---:|---|---|
+| 167 Guardians of the Galaxy Vol. 3 | 2081 | 1524 | 614 | IN streaming |
+| 183 Inside Out 2 | 2082 | 1803 | 614 | IN streaming |
+
+The [repair command](../analytics/scripts/refresh/repair_availability_614.py)
+pins both original movie receipt files, the Indian directory and its sidecar by
+SHA-256. Use the private review package's unmodified `evidence` directory.
+The four-row canonical digest is
+`1916bbd03b2ec2536dd6c36e10fe83e0b192bc1907a4a0aa6ec28b91f0a677f2`.
+The [test helper](../backend/tests/availability_repair_rehearsal.py) rejects
+development. Neither command contacts TMDb.
+
+Run from the repository root. Preview uses a read-only transaction. Check every
+field, the source evidence and counts. If anything has drifted, stop for review.
+
+```bash
+EVIDENCE_DIR="$HOME/Library/Application Support/InsightStream/provider-review/20261213T063510Z/evidence"
+python3 -m analytics.scripts.refresh.repair_availability_614 preview \
+  --database insightstream_db --evidence-dir "$EVIDENCE_DIR"
+```
+
+Only after separate approval of that exact digest and the two deletions,
+stop competing writers, create a new restore-verified backup and use the
+printed private manifest. Replace both placeholders manually.
+
+```bash
+python3 backend/scripts/local_database.py backup
+BACKUP_MANIFEST="<exact-new-manifest-path>"
+APPROVED_SHA256="<separately-approved-preview-digest>"
+python3 -m analytics.scripts.refresh.repair_availability_614 apply \
+  --database insightstream_db --confirm-database insightstream_db \
+  --evidence-dir "$EVIDENCE_DIR" --backup-manifest "$BACKUP_MANIFEST" \
+  --approval-sha256 "$APPROVED_SHA256"
+python3 backend/scripts/local_database.py fingerprint
+```
+
+Apply requires a matching restore-verified development backup under 24 hours old.
+Provider and title advisory locks, table locks and row locks protect the checks.
+The command compares exact movie, external ID, platform, suspect and counterpart
+records and rejects unexpected IN collection state or extra duplicates. It
+recomputes the approved digest under lock, verifies the two returned IDs and
+compares the resulting offers, platforms and availability states against the
+projected fingerprint before commit. Drift or an exception rolls back the
+transaction. Repeat execution is refused. Afterward check 2,515 → 2,513 offers,
+104 platforms, unchanged collection states, unrelated tables, sequences and
+history against the backup. For recovery, restore to a new verification target
+and separately review recovery of only the two original rows. Never overwrite
+development.
+
+The repair does not create verified listings. Until a separate reconciliation,
+the two titles will lack JioHotstar locally. The December 13 receipts would add
+2336, update VI and two YouTube offers, and remove two Google Play Movies offers
+per film. Review these changes separately with fresh regional evidence. Never
+reassign 614 to 2336 or merge platforms 65 and 80.
 
 The transaction boundary is **one title / TMDb / region**. Apply takes a shared
 provider-mapping advisory lock, a title advisory lock and relevant row locks,
@@ -239,83 +332,46 @@ network collection; no command below prints it.
 python3 backend/scripts/local_database.py migrations status --target insightstream_db
 python3 backend/scripts/local_database.py migrations validate --target insightstream_db
 python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --limit 3
-python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region US --content-id 84
+python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --content-id 7
 ```
 
 Before 017, assessment reports historical counts and never-verified regional
 freshness; preview/apply refuse to proceed. It does not regenerate the 2C plan.
 
-### Tests — new sandboxes only while 017 is pending
+### Tests
+
+Routine `python3 backend/scripts/run_tests.py -q -rs` resets disposable test data.
+Use fresh fixtures to leave both existing databases untouched. For focused checks
+append `backend/tests/test_availability_reconciliation.py backend/tests/test_availability_provider_repair.py`
+to the sandbox runner below. Prepare a new configuration for every run.
 
 ```bash
 python3 backend/scripts/local_database.py migrations prepare-tests
 MIGRATION_CHECKS="$HOME/Library/Application Support/InsightStream/migration-checks/<printed-run>.json"
 python3 backend/scripts/run_tests.py --migration-env "$MIGRATION_CHECKS" --migration-fixtures -q -rs
-
-# Use a separately prepared new configuration for lifecycle tests:
-python3 backend/scripts/local_database.py migrations prepare-tests
-MIGRATION_CHECKS="$HOME/Library/Application Support/InsightStream/migration-checks/<new-printed-run>.json"
-python3 backend/scripts/run_tests.py --migration-env "$MIGRATION_CHECKS" --migration-only -q -rs
-
-python3 backend/scripts/run_tests.py --unit-only backend/tests/test_availability_reconciliation.py -q
-(cd frontend && npm run test:availability && npm run typecheck && npm run build)
 ```
 
-The lifecycle tests exercise 017 on a fresh declarative baseline and a copy of the
-preauthorized live-compatible schema sandbox, with synthetic preservation rows,
-rollback, managed history and repeated-apply checks. They never restore private
-catalog data into routine fixtures. The 016 test now owns a fresh baseline rather
-than assuming a current live clone predates 016; its original assertions remain.
-Sandboxes are retained. Do not automatically delete them or reset either existing
-database. The ordinary runner intentionally rejects pending 017.
+For separately gated lifecycle tests, see [backend testing](backend_testing.md#migration-management-checks).
+An already upgraded schema clone does not meet the pre-017 lifecycle prerequisite.
+For another installation, follow [managed migrations](backend_database_setup.md#migration-management-baseline-and-history).
+Never replay historical SQL or reset an existing database for a lifecycle test.
 
-### Later approved deployment — not executed by this milestone
-
-Stop conflicting test/import processes. Inspect that **017 is the only pending
-version** and review its SQL. A different pending set or schema drift is a blocker.
-Back up development again after the applied 2C changes, with restore verification:
-
-```bash
-python3 backend/scripts/local_database.py backup
-BACKUP_MANIFEST="$HOME/Library/Application Support/InsightStream/backups/<new-run>/manifest.json"
-python3 backend/scripts/local_database.py migrations preview --target insightstream_db
-
-# DEVELOPMENT SCHEMA WRITE: requires separate explicit approval and exact backup.
-python3 backend/scripts/local_database.py migrations apply --target insightstream_db \
-  --confirm-target insightstream_db --approve-development --backup-manifest "$BACKUP_MANIFEST"
-python3 backend/scripts/local_database.py migrations validate --target insightstream_db
-python3 backend/scripts/local_database.py migrations status --target insightstream_db
-python3 backend/scripts/local_database.py fingerprint
-
-# Separate TEST SCHEMA WRITE, after its own approval; no test data reset here.
-python3 backend/scripts/local_database.py migrations preview --target insightstream_test
-python3 backend/scripts/local_database.py migrations apply --target insightstream_test --confirm-target insightstream_test
-python3 backend/scripts/local_database.py migrations validate --target insightstream_test
-python3 backend/scripts/run_tests.py -q -rs
-```
-
-Both databases already have baseline history and 016; **do not register a new
-baseline or repeat the historical 016 upgrade procedure**. Adding a nullable
-column changes whole-row JSON fingerprints even when all old fields survive.
-Compare every original column/count, sequence and history, not just the old
-whole-row hash, when verifying deployment. 017 state starts empty.
-
-### Later bounded collection, review and apply
+### Bounded collection, review and apply
 
 Choose a unique artifact prefix for each title/region/collection. These commands
-are examples for **after deployment and separate operational approval**:
+are examples for **separate operational approval**:
 
 ```bash
-AVAILABILITY_RUN="analytics/processed/tmdb/availability/84-IN-<unique-run>"
+AVAILABILITY_RUN="analytics/processed/tmdb/availability/7-IN-$(date -u +%Y%m%dT%H%M%SZ)"
 
 # NETWORK + local cache/snapshot FILE WRITES; zero PostgreSQL writes.
 python3 -m analytics.scripts.refresh.refresh_availability fetch --database insightstream_db \
-  --content-id 84 --region IN --network --snapshot "$AVAILABILITY_RUN.snapshot.json"
+  --content-id 7 --region IN --network --snapshot "$AVAILABILITY_RUN.snapshot.json"
 
 # Alternative: verified cached replay, no HTTP; preserves original source time.
 # Use a DIFFERENT output path; never overwrite an approved snapshot/review.
 python3 -m analytics.scripts.refresh.refresh_availability fetch --database insightstream_db \
-  --content-id 84 --region IN --offline --snapshot "$AVAILABILITY_RUN.replay.json"
+  --content-id 7 --region IN --offline --snapshot "$AVAILABILITY_RUN.replay.json"
 
 # Read-only DATABASE preview; writes only a local review FILE.
 python3 -m analytics.scripts.refresh.refresh_availability preview --database insightstream_db \
@@ -353,7 +409,7 @@ python3 -m analytics.scripts.refresh.refresh_availability apply --database insig
   --approval-sha256 "$APPROVED_SHA256" --confirm-database insightstream_db
 
 # Read-only post-apply assessment and exact convergence preview (new review path).
-python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --content-id 84
+python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --content-id 7
 python3 -m analytics.scripts.refresh.refresh_availability preview --database insightstream_db \
   --snapshot "$AVAILABILITY_RUN.snapshot.json" --review "$AVAILABILITY_RUN.after.json"
 python3 backend/scripts/local_database.py fingerprint
@@ -367,9 +423,8 @@ regeneration. No preview/applier silently calls TMDb.
 
 ## Follow-up decisions
 
-1. Review/deploy 017 separately, then investigate the existing ambiguous platform
-   mappings without deleting or guessing identities.
-2. Perform one independently approved bounded regional fetch/review/apply and
+1. Review the historical correction separately before widening reconciliation.
+2. For each further approved bounded regional fetch/review/apply,
    retain before/after recovery evidence. Missing-country semantics remain a
    deliberate blocker for empty deletion, not an error to bypass.
 3. Establish observed availability cadence and operator workload before adding

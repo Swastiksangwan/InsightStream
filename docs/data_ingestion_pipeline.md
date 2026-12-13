@@ -4,8 +4,7 @@
 
 This is the canonical ingestion guide for InsightStream / CineLens.
 
-Current workflow status, verified November 9, 2026: both existing databases have
-016; 017 is pending. Availability refresh operations are owned by the
+Both existing databases have 016 and 017 (verified December 13, 2026). Availability refresh operations are owned by the
 [regional reconciliation guide](availability_reconciliation.md), including exact
 assessment, snapshot, review, approval and deployment commands. Testing is owned
 by [the protected testing guide](backend_testing.md). The old combined availability/
@@ -38,7 +37,7 @@ detailed domain procedures in their owning guide rather than duplicating recipes
 | Poster/backdrop update behavior | Implemented | `analytics/scripts/ingestion/update_posters_from_tmdb_preview.py`, metadata importer | Only with `--apply` | Seed poster/backdrop values exist for base titles. Current scalable imports use metadata preview fields while preserving curated conflicts unless importer policy allows update. |
 | Credits/people preview/import | Implemented | `analytics/scripts/ingestion/build_tmdb_credits_preview.py`, `analytics/scripts/ingestion/import_people_credits_from_preview.py` | Import only with `--apply` | Builds and imports top cast plus unified key crew into `people`, `person_external_ids`, and `content_people`. |
 | Person details import | Implemented | `analytics/scripts/ingestion/fetch_tmdb_person_details.py`, `analytics/scripts/ingestion/import_person_details_from_preview.py` | Import only with `--apply` | Imports missing biography, profile, known-for department, birthday, and place-of-birth fields for local people matched by provider IDs. |
-| Regional availability refresh | Implemented; deployment pending 017 | `analytics/scripts/refresh/refresh_availability.py` | `apply` only, reviewed digest + exact target required | IN/US complete snapshot reconciliation, authoritative empty protection, collection state and explicit geography. See the domain guide. |
+| Regional availability refresh | Deployed on 017 | `analytics/scripts/refresh/refresh_availability.py` | `apply` only, reviewed digest + exact target required | IN/US complete snapshot reconciliation, authoritative empty protection, collection state and explicit geography. See the domain guide. |
 | Legacy combined availability/certification import | Additive compatibility path | `analytics/scripts/ingestion/fetch_tmdb_availability_certification.py`, `analytics/scripts/ingestion/import_availability_certification_from_preview.py` | Both domains can change with `--apply` | Not a refresh reconciler or certification-only importer. Requires a separate legacy operation review. |
 | Series refresh planner/fetch/import | Implemented | `analytics/scripts/refresh/plan_series_refresh.py`, `analytics/scripts/ingestion/fetch_tmdb_sample.py`, `analytics/scripts/ingestion/import_content_metadata_from_preview.py` | Planner/fetch no; import only with `--apply` | Plans refresh targets for active/recent series and refreshes dynamic lifecycle/status fields. |
 | TMDb ratings import | Implemented | `analytics/scripts/ingestion/import_content_ratings_from_preview.py` | Only with `--apply` | Imports TMDb vote data from the processed metadata preview into provider-neutral ratings tables. |
@@ -140,7 +139,7 @@ python3 -m analytics.scripts.ingestion.import_person_details_from_preview
 
 # 8. Assess availability without HTTP or DB writes.
 python3 -m analytics.scripts.refresh.refresh_availability assess --database insightstream_db --region IN --limit 3
-# After separately approved 017 deployment, follow the availability guide's
+# For a separately approved run, follow the availability guide's
 # bounded fetch -> saved snapshot -> reviewed preview -> approved apply -> verify.
 # Certification remains a separate legacy-domain review; do not substitute the
 # additive combined importer for regional snapshot reconciliation.
@@ -450,8 +449,7 @@ Safety rules:
 
 ### Current regional availability workflow
 
-Migration 017 is pending on development and the routine test DB. Assessment is
-safe before deployment; source collection/application is an independently approved
+Migration 017 is deployed. Collection and application each require an approved
 operation. Begin with this read-only command from the repository root:
 
 ```bash
@@ -491,7 +489,7 @@ operation needs a separate scope and review of its actual combined effects.
 
 **Current prerequisite:** migration 016 is applied to both existing databases,
 verified November 9. Do not re-register their baselines or replay 016. Availability
-has its own pending 017 prerequisite and is not included in this series/video scope.
+requires 017 and is not included in this series/video scope.
 
 The DB-backed shared planner adds video refresh readiness without replacing the
 established series rules. It paginates canonical local content/TMDb identities,
@@ -1259,8 +1257,7 @@ Backend tests:
 python3 backend/scripts/run_tests.py --unit-only -q
 ```
 
-The full database suite currently requires a **new migration-fixture sandbox**
-while 017 is pending. Follow [the protected test commands](backend_testing.md#run-tests);
+Use a **new migration-fixture sandbox** to leave routine test data untouched. Follow [the protected test commands](backend_testing.md#run-tests);
 do not use bare pytest or run tests against development.
 
 Frontend build:
