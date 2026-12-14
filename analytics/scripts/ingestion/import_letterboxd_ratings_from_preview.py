@@ -7,16 +7,16 @@ This script:
 - requires DATABASE_URL for dry-run comparison and apply mode
 - matches content by preview content_id only
 - imports high-confidence matches by default
-- imports ambiguous matches only with --include-ambiguous
+- exposes ambiguous matches for review only
 - requires --apply before writing to PostgreSQL
 - does not read raw Letterboxd reviews, scrape, or call external APIs
 
 Dry run:
     python3 -m analytics.scripts.ingestion.import_letterboxd_ratings_from_preview
 
-Apply reviewed high-confidence + ambiguous matches:
+Inspect ambiguous matches without writing:
     python3 -m analytics.scripts.ingestion.import_letterboxd_ratings_from_preview \
-        --include-ambiguous --apply
+        --include-ambiguous
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ class LetterboxdRatingRecord:
     rating_count_label: None
     rating_url: str | None
     source_payload: dict[str, Any]
-    fetched_at: datetime
+    fetched_at: datetime | None
 
 
 @dataclass
@@ -123,13 +123,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--include-ambiguous",
         action="store_true",
-        help="Import ambiguous preview rows that have been manually reviewed.",
+        help="Inspect ambiguous matches in dry-run mode only.",
     )
     parser.add_argument(
         "--apply",
         action="store_true",
         help="Write Letterboxd ratings to PostgreSQL. Without this flag, no DB writes occur.",
     )
+    parser.add_argument("--confirm-licensed-source", action="store_true",
+                        help="Confirm rights to import this dataset for the intended use.")
     return parser.parse_args()
 
 
@@ -180,17 +182,14 @@ def clean_int(value: Any) -> int | None:
     return None
 
 
-def parse_preview_timestamp(value: Any) -> datetime:
-    text_value = clean_text(value)
-    if not text_value:
-        return datetime.now(timezone.utc).replace(tzinfo=None)
+def source_timestamp(value):
     try:
-        parsed = datetime.fromisoformat(text_value.replace("Z", "+00:00"))
-    except ValueError:
-        return datetime.now(timezone.utc).replace(tzinfo=None)
-    if parsed.tzinfo:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-    return parsed
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed > datetime.now(timezone.utc):
+            raise ValueError
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        raise LetterboxdRatingsImportError("Verified source_collected_at is required.") from None
 
 
 def values_equal(left: Any, right: Any) -> bool:
@@ -357,7 +356,7 @@ def fetch_content_rating(conn: Any, content_id: int, rating_source_id: int):
                 vote_count,
                 rating_count_label,
                 rating_url,
-                source_payload
+                source_payload, fetched_at
             FROM content_ratings
             WHERE content_id = :content_id
               AND rating_source_id = :rating_source_id;
@@ -372,7 +371,7 @@ def fetch_content_rating(conn: Any, content_id: int, rating_source_id: int):
 
 def rating_record_from_preview_item(
     item: Any,
-    fetched_at: datetime,
+    fetched_at: datetime | None,
     include_ambiguous: bool,
     dataset_file: str | None,
     stats: ImportStats,
@@ -412,16 +411,14 @@ def rating_record_from_preview_item(
 
     raw_score = clean_float(letterboxd.get("raw_score"))
     raw_score_scale = clean_float(letterboxd.get("raw_score_scale"))
-    if raw_score_scale is None:
-        raw_score_scale = 5
     rating_url = clean_text(letterboxd.get("url"))
     if raw_score is None:
         stats.skipped_invalid_rows += 1
         stats.warnings.append(f"{local_title}: missing Letterboxd raw_score; skipped.")
         return None
-    if raw_score_scale <= 0:
+    if raw_score_scale != 5 or not 0 < raw_score <= 5:
         stats.skipped_invalid_rows += 1
-        stats.warnings.append(f"{local_title}: invalid Letterboxd raw_score_scale; skipped.")
+        stats.warnings.append(f"{local_title}: invalid Letterboxd score or scale; skipped.")
         return None
 
     normalized_score = max(0, min(100, raw_score / raw_score_scale * 100))
@@ -565,11 +562,15 @@ def process_preview(
     include_ambiguous: bool,
     apply: bool,
 ) -> ImportStats:
+    if apply and include_ambiguous:
+        raise LetterboxdRatingsImportError("Ambiguous Letterboxd matches are review-only.")
     stats = ImportStats(
         mode="APPLY" if apply else "DRY RUN",
         preview_path=relative_path(preview_path),
     )
-    fetched_at = parse_preview_timestamp(preview.get("generated_at"))
+    # Legacy previews can still be assessed. Generation time is never stored as collection time.
+    collected = preview.get("source_collected_at")
+    fetched_at = source_timestamp(collected) if apply or collected else None
     dataset_file = clean_text(preview.get("dataset_file"))
     rating_source_id = ensure_letterboxd_rating_source(conn, stats, apply)
 
@@ -591,10 +592,10 @@ def process_preview(
                 f"{rating.local_title}: no content row found for content_id {rating.content_id}; skipped."
             )
             continue
-        if content.content_type != "movie":
+        if content.content_type != "movie" or content.title != rating.local_title:
             stats.skipped_invalid_rows += 1
             stats.warnings.append(
-                f"{rating.local_title}: content_id {rating.content_id} is not a movie; skipped."
+                f"{rating.local_title}: content_id {rating.content_id} is not the expected movie; skipped."
             )
             continue
 
@@ -607,6 +608,9 @@ def process_preview(
 
         updates = rating_update_plan(dict(existing), rating)
         if updates:
+            if apply and (not existing.get("fetched_at") or existing["fetched_at"] >= fetched_at
+                          or existing["rating_url"] != rating.rating_url):
+                raise LetterboxdRatingsImportError("Unverified, older or conflicting Letterboxd evidence.")
             if apply:
                 update_content_rating(conn, existing["id"], updates)
             stats.updated_ratings += 1
@@ -653,6 +657,9 @@ def print_summary(stats: ImportStats, include_ambiguous: bool) -> None:
 
 def main() -> int:
     args = parse_args()
+    if args.apply and (args.include_ambiguous or not args.confirm_licensed_source):
+        print("Letterboxd apply requires licensed data and excludes ambiguous matches.")
+        return 1
     preview_path = resolve_path(args.preview_file)
     database_url = os.environ.get(DATABASE_URL_ENV)
 
@@ -669,10 +676,15 @@ def main() -> int:
         print(f"Letterboxd ratings import failed: {exc}")
         return 1
 
-    engine = create_engine(database_url)
     try:
+        engine = create_engine(database_url)
         if args.apply:
+            from analytics.scripts.common.paths import ensure_backend_import_path
+            ensure_backend_import_path()
+            from scripts.migration_database import verify_target, verify_url
+            verify_url(database_url, "insightstream_db")
             with engine.begin() as conn:
+                verify_target(conn.connection.driver_connection, "insightstream_db", write=True)
                 stats = process_preview(
                     conn,
                     preview,
@@ -681,7 +693,8 @@ def main() -> int:
                     apply=True,
                 )
         else:
-            with engine.connect() as conn:
+            with engine.connect() as conn, conn.begin():
+                conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                 stats = process_preview(
                     conn,
                     preview,
@@ -689,8 +702,8 @@ def main() -> int:
                     include_ambiguous=args.include_ambiguous,
                     apply=False,
                 )
-    except (LetterboxdRatingsImportError, SQLAlchemyError) as exc:
-        print(f"Letterboxd ratings import failed: {exc}")
+    except (RuntimeError, SQLAlchemyError):
+        print("Letterboxd ratings import failed. Check source and database configuration.")
         if args.apply:
             print("Transaction rolled back.")
         return 1

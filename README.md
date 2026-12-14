@@ -55,7 +55,7 @@ Series collection success is tracked separately from lifecycle value changes.
 Local cache/credential preconditions report `blocked` without changing provider
 retry state; older compatible snapshot replays report `skipped` without data or
 fetch-state changes.
-**Current deployment state, verified November 9:** both existing databases have
+**Deployment history, verified November 9:** both existing databases have
 registered baselines and migration 016. The controlled refresh for content IDs
 15, 19 and 84 was applied, preserving the November 8 source collection times.
 See [refresh commands and timestamp semantics](docs/data_ingestion_pipeline.md#shared-content-refresh-orchestration)
@@ -80,6 +80,16 @@ production build. Both existing databases now have **017**. On December 13,
 (content 7), leaving its six US offers unchanged. Use the
 [availability workflow](docs/availability_reconciliation.md) for assessment,
 bounded collection, review, separately approved apply and verification.
+
+**December 14, 2026 — 2D closed.** The two incorrect 614 offers were removed.
+The two Indian movie reconciliations and Fallout IN/US converged. Development
+has 2,512 offers, 105 platforms and five verified availability scopes.
+
+**2E — private ratings review.** Development still holds 429 source ratings.
+The December IMDb file covers all 200 canonical IDs. The reviewed plan is
+50 inserts and 150 updates, pending permissions and approval. Letterboxd
+remains on hold. Follow the [ratings workflow](docs/data_ingestion_pipeline.md#9-ratings-pipeline)
+for the read-only preview, verification and explicit write gates.
 
 Completed:
 
@@ -120,8 +130,8 @@ Completed:
 Next planned:
 
 - Complete and validate existing rating matches before adding more catalog titles.
-- Review the two historical provider 614 duplicates before widening availability
-  reconciliation. Prime Video IN/119 and US/9 are confirmed regional identities.
+- Keep Prime Video IN/119 and US/9 distinct at source. Review new providers
+  and proposed removals before further regional reconciliation.
 - Review source-signal quality and remaining schema/index differences using audit evidence.
 - Establish prerequisites for controlled catalog expansion; batches 8–10 remain un-ingested in the audited snapshot.
 
@@ -555,8 +565,8 @@ See [Backend Testing](docs/backend_testing.md) for safety guarantees and command
 ## 13. Current Limitations / Not Yet Implemented
 
 - Source coverage and freshness are incomplete. The November 1 audit found 50 titles without stored IMDb ratings despite valid IDs, and 30 movies without Letterboxd ratings. Four stored Letterboxd matches required ambiguity review.
-- All 429 current rating rows and 2,515 availability rows had recorded fetch/import dates over 90 days old at the audit. Provider timestamps do not prove present-day correctness.
-- The legacy availability importer remains additive. The reviewed regional snapshot reconciler supports guarded additions, updates, removals and explicit empty results on 017. Offers without verified collection state remain historical; existing platform mapping ambiguities require review. See [Availability reconciliation](docs/availability_reconciliation.md) for commands and safety boundaries. Series/video and availability refresh remain explicit operator workflows.
+- All 429 rating rows and 2,515 availability rows in the November baseline had recorded fetch/import dates over 90 days old at the audit. Provider timestamps do not prove present-day correctness.
+- The legacy availability importer remains additive. The reviewed regional snapshot reconciler supports guarded additions, updates, removals and explicit empty results on 017. Offers without verified collection state remain historical; new platform mapping ambiguities require review. See [Availability reconciliation](docs/availability_reconciliation.md) for commands and safety boundaries. Series/video and availability refresh remain explicit operator workflows.
 - Individual reviews, review-source storage, and review-derived pros/cons/verdict generation are not implemented. The 15 legacy `content_summary` rows and 60 legacy `ratings` rows remain seeded compatibility data; current frontend ratings and insights use the newer contracts.
 - Authentication and user ownership enforcement are absent; personal watch actions use a demo user. Homepage rotation is deterministic, not live trending or personalization.
 - Season/episode counts are title-level metadata; there are no dedicated season/episode entities or episode-level credits. Person filmography covers only imported catalog relationships.
@@ -567,7 +577,7 @@ See [Backend Testing](docs/backend_testing.md) for safety guarantees and command
 
 1. **Baseline and safety — Milestone 1 complete:** preserve the 200-title catalog, verify restorable private backups, isolate PostgreSQL tests, and document reproducible local commands. Keep these checks as the foundation for later work.
 2. **Data completeness and correctness:** validate existing IMDb/Letterboxd matches, fill supported aggregate-rating gaps, and distinguish missing data from intentionally unsupported review information. Check provenance before importing.
-3. **Pipeline stabilization:** resolve provider identity ambiguities and expand controlled refresh/recovery evidence. Reduce duplicated manual steps before considering a scheduler.
+3. **Pipeline stabilization:** monitor provider identity drift and expand controlled refresh/recovery evidence. Reduce duplicated manual steps before considering a scheduler.
 4. **Targeted architecture and schema work:** use the implemented migration checks and approval workflow, review the known index differences separately, and address demonstrated query/aggregation and maintenance problems.
 5. **Controlled expansion:** require satisfactory source coverage, refresh/reconciliation, quality checks, and reproducible imports before ingesting the remaining 75 configured targets in batches 8–10 or expanding further. Ordinary tests stay independent of catalog size.
 6. **Product development:** improve discovery and compact insight usability after the foundation is reliable; add authentication/ownership before shared public use. Review ingestion and richer recommendations require separate product and provider-access decisions.

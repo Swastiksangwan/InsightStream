@@ -4,7 +4,15 @@
 
 Both local databases have managed versions 016 and **017** (verified December
 13, 2026). Do not re-baseline or reapply either migration. Development has
-200 titles, 104 platforms, 2,515 offers and one verified availability scope.
+200 titles, 105 platforms, 2,512 offers and five successful regional collection
+states as verified on December 14. The original three Indian states (7, 167,
+183) and unrelated data were unchanged by the Fallout operation. Its December
+13 receipt at 14:09:54.145922 UTC verified two Indian and four US offers for
+content 191. Applying both regions on December 14 updated 1950–1954, inserted
+US ad-supported offer 2518 and platform 155 (Amazon MX Player, provider 1898),
+and removed nothing. Repeating both previews found no further changes. The
+detail handler returned both regions without fallback.
+
 The approved Breaking Bad collection (7, TV 1396, IN) at
 `2026-12-13T05:24:07.715408+00:00` updated Netflix offer 177 (provider 8,
 platform 1) from priority 0 to 1 and stored its regional attribution link.
@@ -116,8 +124,8 @@ Ambiguous mappings or two provider IDs collapsing onto one platform reject the
 whole regional operation before writes. A genuinely new provider creates one
 platform, shared by that provider's distinct streaming/rent/buy/free/ads offers.
 
-Existing data has provider ID **614 mapped to two platform IDs**, and platform IDs
-**65 and 68 each associated with two provider IDs**. Only the reviewed Prime
+Before the repair, provider 614 was assigned to both 65 and 80. The repair
+restored one platform per provider. Only the reviewed Prime
 territorial pairs on 68 can share that platform. The current
 offer-derived mapping does not retain historical aliases once every corresponding
 offer disappears; review provider renames/identity conflicts rather than guessing.
@@ -125,7 +133,7 @@ A dedicated platform identity registry is deferred until that need is demonstrat
 
 | Stored platform | Stored provider IDs | Current rows |
 |---|---|---|
-| 65, JioHotstar | 2336 / 614 | 70 / 2 |
+| 65, JioHotstar | 2336 | 72 |
 | 80, VI movies and tv | 614 | 30 |
 | 68, Amazon Prime Video | 119 / 9 | 40 / 19 |
 
@@ -135,7 +143,7 @@ Four successful TMDb responses supersede the earlier transport failures.
 Both v2 IN movie receipts list VI movies and tv (614) and JioHotstar (2336)
 together under streaming. The IN movie directory independently confirms both
 names. The historical June 23 preview at `779971b` recorded 614 as VI for both
-films. The issue is the duplicate assignment of 614 to JioHotstar, even though
+films. The issue was the duplicate assignment of 614 to JioHotstar, even though
 there is now a genuine JioHotstar offer for each movie. No current absence is
 used as evidence of a historical identity error.
 
@@ -161,7 +169,7 @@ from 262/379 to 304/379 nonempty scopes on unchanged data. The remaining 75 IN
 scopes passed only after a rollback-only repair rehearsal. These counts measure
 identity compatibility, not real-time availability.
 
-### One-time historical duplicate repair — separate approval required
+### One-time historical duplicate repair — completed December 13, 2026
 
 | Content | Remove on 65 | Preserve on 80 | Provider | Region/type |
 |---|---:|---:|---|---|
@@ -169,55 +177,15 @@ identity compatibility, not real-time availability.
 | 183 Inside Out 2 | 2082 | 1803 | 614 | IN streaming |
 
 The [repair command](../analytics/scripts/refresh/repair_availability_614.py)
-pins both original movie receipt files, the Indian directory and its sidecar by
-SHA-256. Use the private review package's unmodified `evidence` directory.
-The four-row canonical digest is
-`1916bbd03b2ec2536dd6c36e10fe83e0b192bc1907a4a0aa6ec28b91f0a677f2`.
-The [test helper](../backend/tests/availability_repair_rehearsal.py) rejects
-development. Neither command contacts TMDb.
+used the pinned movie receipts and Indian directory with a verified backup.
+It removed only 2081 and 2082. Do not repeat the repair. The two subsequent
+Indian movie reconciliations added verified 2336, retained VI and YouTube
+buy/rent and removed Google Play buy/rent for each movie. The intermediate
+totals were 2,515 → 2,513 → 2,511. All 379 historical nonempty scopes passed
+provider identity checks. Current offer sets can differ from the old cache.
+Never reassign 614 to 2336 or merge platforms 65 and 80.
 
-Run from the repository root. Preview uses a read-only transaction. Check every
-field, the source evidence and counts. If anything has drifted, stop for review.
-
-```bash
-EVIDENCE_DIR="$HOME/Library/Application Support/InsightStream/provider-review/20261213T063510Z/evidence"
-python3 -m analytics.scripts.refresh.repair_availability_614 preview \
-  --database insightstream_db --evidence-dir "$EVIDENCE_DIR"
-```
-
-Only after separate approval of that exact digest and the two deletions,
-stop competing writers, create a new restore-verified backup and use the
-printed private manifest. Replace both placeholders manually.
-
-```bash
-python3 backend/scripts/local_database.py backup
-BACKUP_MANIFEST="<exact-new-manifest-path>"
-APPROVED_SHA256="<separately-approved-preview-digest>"
-python3 -m analytics.scripts.refresh.repair_availability_614 apply \
-  --database insightstream_db --confirm-database insightstream_db \
-  --evidence-dir "$EVIDENCE_DIR" --backup-manifest "$BACKUP_MANIFEST" \
-  --approval-sha256 "$APPROVED_SHA256"
-python3 backend/scripts/local_database.py fingerprint
-```
-
-Apply requires a matching restore-verified development backup under 24 hours old.
-Provider and title advisory locks, table locks and row locks protect the checks.
-The command compares exact movie, external ID, platform, suspect and counterpart
-records and rejects unexpected IN collection state or extra duplicates. It
-recomputes the approved digest under lock, verifies the two returned IDs and
-compares the resulting offers, platforms and availability states against the
-projected fingerprint before commit. Drift or an exception rolls back the
-transaction. Repeat execution is refused. Afterward check 2,515 → 2,513 offers,
-104 platforms, unchanged collection states, unrelated tables, sequences and
-history against the backup. For recovery, restore to a new verification target
-and separately review recovery of only the two original rows. Never overwrite
-development.
-
-The repair does not create verified listings. Until a separate reconciliation,
-the two titles will lack JioHotstar locally. The December 13 receipts would add
-2336, update VI and two YouTube offers, and remove two Google Play Movies offers
-per film. Review these changes separately with fresh regional evidence. Never
-reassign 614 to 2336 or merge platforms 65 and 80.
+### Transaction checks
 
 The transaction boundary is **one title / TMDb / region**. Apply takes a shared
 provider-mapping advisory lock, a title advisory lock and relevant row locks,
@@ -423,7 +391,7 @@ regeneration. No preview/applier silently calls TMDb.
 
 ## Follow-up decisions
 
-1. Review the historical correction separately before widening reconciliation.
+1. Keep the completed repair evidence and check new provider identities against source records.
 2. For each further approved bounded regional fetch/review/apply,
    retain before/after recovery evidence. Missing-country semantics remain a
    deliberate blocker for empty deletion, not an error to bypass.

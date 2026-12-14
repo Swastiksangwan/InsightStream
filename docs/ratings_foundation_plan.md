@@ -250,7 +250,9 @@ IMDb ratings are imported from a local copy of IMDb's official non-commercial
 `title.ratings.tsv` dataset. The importer matches `tconst` values only against
 stored `external_ids.external_id` rows where `source_name = 'imdb'`.
 
-Do not commit the dataset file and do not scrape IMDb pages.
+Do not commit datasets or scrape IMDb pages. Use the current
+[guarded ratings workflow](data_ingestion_pipeline.md#9-ratings-pipeline).
+Store the verified download time separately from unknown publication time.
 
 ### Letterboxd Local Dataset Import
 
@@ -267,9 +269,9 @@ release years, and duplicated film titles.
 Rules for this integration:
 
 - output a preview/report for manual review
-- import high-confidence preview rows by default
-- import ambiguous rows only when they have been manually reviewed and
-  `--include-ambiguous` is used
+- hold imports until source collection time and permission are verified
+- inspect ambiguous rows only in dry runs with `--include-ambiguous`
+- require high-confidence movie matches for any approved import
 - do not use or store review text
 - do not scrape Letterboxd
 - store `vote_count = null` because the dataset does not provide a reliable
@@ -423,8 +425,8 @@ Harden ratings refresh and source health checks
 Suggested scope:
 
 - keep TMDb ratings refreshed through the metadata preview importer
-- refresh IMDb ratings from the local official dataset when a new dataset is downloaded
-- refresh Letterboxd ratings from a reviewed match preview when a new local snapshot is evaluated
+- compare IMDb snapshots by tconst, then review the private preview before any approved write
+- keep Letterboxd on hold pending verified source time and permission
 - monitor missing IMDb coverage in the ingestion health check
 - monitor optional Letterboxd movie coverage in the ingestion health check
 - keep Rotten Tomatoes, Metacritic, and CinemaScore out until source/legal access is clear

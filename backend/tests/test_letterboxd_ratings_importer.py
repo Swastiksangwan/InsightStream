@@ -3,6 +3,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 
 def load_letterboxd_importer_module():
     repo_root = Path(__file__).resolve().parents[2]
@@ -84,6 +86,7 @@ def preview_item(match_status="high_confidence"):
 
 def preview_payload(items):
     return {
+        "source_collected_at": "2026-06-26T12:00:00+00:00",
         "generated_at": "2026-06-28T12:00:00+00:00",
         "dataset_file": "analytics/datasets/letterboxd/letterboxd_movies.jsonl",
         "items": items,
@@ -136,7 +139,7 @@ def test_letterboxd_importer_skips_ambiguous_by_default():
     assert stats.skipped_ambiguous_rows == 1
 
 
-def test_letterboxd_importer_imports_ambiguous_when_enabled():
+def test_letterboxd_importer_can_inspect_ambiguous_when_enabled():
     importer = load_letterboxd_importer_module()
     stats = importer.ImportStats(mode="DRY RUN", preview_path="preview.json")
 
@@ -258,3 +261,24 @@ def test_letterboxd_importer_does_not_store_review_text():
 
     assert record is not None
     assert "review" not in str(record.source_payload).lower()
+
+
+def test_ambiguous_letterboxd_candidates_cannot_be_applied():
+    importer = load_letterboxd_importer_module()
+    conn = FakeConnection()
+    with pytest.raises(importer.LetterboxdRatingsImportError, match="review-only"):
+        importer.process_preview(conn, preview_payload([preview_item("ambiguous")]),
+                                 Path("preview.json"), True, True)
+    assert conn.write_queries == []
+
+
+def test_generation_time_is_not_letterboxd_source_evidence():
+    importer = load_letterboxd_importer_module()
+    conn = FakeConnection()
+    payload = preview_payload([preview_item()])
+    del payload["source_collected_at"]
+    with pytest.raises(importer.LetterboxdRatingsImportError, match="source_collected_at"):
+        importer.process_preview(conn, payload, Path("preview.json"), False, True)
+    assert conn.write_queries == []
+    assert importer.process_preview(conn, payload, Path("preview.json"), False, False).inserted_ratings == 1
+    assert conn.write_queries == []
