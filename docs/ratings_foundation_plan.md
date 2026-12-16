@@ -30,14 +30,14 @@ Ratings should be useful decision support, not a cluttered scoreboard.
 
 Ratings Foundation v1 implements TMDb ratings. Ratings v2 adds IMDb ratings
 through IMDb's official non-commercial `title.ratings.tsv` dataset. Letterboxd
-ratings are imported from a manually reviewed local dataset preview as a
-display-only movie signal.
+movies retain historical display-only snapshots. New imports are on hold
+pending permission and verified collection time. See the [current workflow](data_ingestion_pipeline.md#9-ratings-pipeline).
 
 The implemented path is:
 
 - `rating_sources`
 - `content_ratings`
-- TMDb `vote_average` / `vote_count` in `sample_mapping_preview.json`
+- TMDb `vote_average` / `vote_count` in original details with collection sidecars
 - `analytics/scripts/ingestion/import_content_ratings_from_preview.py`
 - `analytics/scripts/ingestion/import_imdb_ratings.py`
 - `analytics/scripts/ingestion/import_letterboxd_ratings_from_preview.py`
@@ -52,10 +52,10 @@ contributing to the unified score.
 IMDb integration uses a local dataset file and matches only through stored IMDb
 external IDs. It does not scrape IMDb pages.
 
-Letterboxd integration uses a reviewed local dataset match preview. It imports
-film-community ratings into `content_ratings` with no vote count, stores the
-Letterboxd film URL, ignores review text, and does not scrape Letterboxd. It is
-visible in the Ratings card but excluded from InsightStream Score v1.
+The movie card shows the original Letterboxd scale, a film link where available
+and an optional verified rating count. Legacy ratings have no known counts.
+No user reviews or scraped pages are needed. Letterboxd remains excluded from
+InsightStream Score v1.
 
 Rotten Tomatoes, Metacritic, CinemaScore, reviews, AI verdicts, and recommendations remain future phases.
 
@@ -235,12 +235,8 @@ The v1 score should be simple and transparent. Future versions can separate audi
 
 `fetch_tmdb_sample.py` already receives `vote_average` and `vote_count` from TMDb details.
 
-Implementation options:
-
-- extend `sample_mapping_preview.json` to include rating fields
-- import TMDb ratings through `import_content_metadata_from_preview.py` or a dedicated ratings importer
-- seed `rating_sources` with TMDb as an active audience source
-- store TMDb rating rows in `content_ratings`
+Use the standalone ratings importer to verify source receipts and review
+rating pairs. Processed metadata previews are historical diagnostics only.
 
 ### Phase 2: IMDb
 
@@ -256,15 +252,11 @@ Store the verified download time separately from unknown publication time.
 
 ### Letterboxd Local Dataset Import
 
-Letterboxd ratings use a two-step local dataset workflow. The preview script
-matches local movie catalog rows against Letterboxd rows using normalized title,
-year, and director overlap. The importer then reads only the reviewed preview
-file and writes eligible ratings to `content_ratings`.
-
-Matching is intentionally conservative because Letterboxd rows do not provide a
-provider ID that already exists in the local `external_ids` table. Title/year
-matching can produce false positives, especially around remakes, alternate
-release years, and duplicated film titles.
+The local title/year/director matcher is a historical diagnostic. A title or
+slug alone cannot authorize changes. The importer needs a reviewed licensed
+site aggregate, both canonical external IDs, title, year, directors and film
+URL. A known source timestamp is mandatory. Historical previews lack this
+evidence and cannot be applied.
 
 Rules for this integration:
 
@@ -274,8 +266,8 @@ Rules for this integration:
 - require high-confidence movie matches for any approved import
 - do not use or store review text
 - do not scrape Letterboxd
-- store `vote_count = null` because the dataset does not provide a reliable
-  vote count
+- preserve the provider’s aggregate/count pair and leave unknown counts null
+- never use sample means or sample sizes as provider ratings or vote counts
 - keep Letterboxd out of the InsightStream Score v1 while still displaying it
   as a source rating
 
@@ -285,7 +277,7 @@ Rotten Tomatoes, Metacritic, and CinemaScore should only be implemented when leg
 
 ### Refresh
 
-Ratings change over time. Ratings should refresh during content metadata refresh or through a dedicated ratings refresh flow. Store `fetched_at` so stale data can be identified.
+Ratings change over time. Review ratings independently of metadata refresh. Store `fetched_at` so stale data can be identified.
 
 ## 9. Backend API Contract
 
@@ -379,7 +371,7 @@ These checks should be added to the ingestion health check once ratings tables e
 
 Recommended tests:
 
-- TMDb rating is imported from preview
+- TMDb rating is imported from a verified receipt after approval
 - duplicate rating rows are not created
 - normalized score is calculated correctly
 - content detail API returns ratings
@@ -424,7 +416,7 @@ Harden ratings refresh and source health checks
 
 Suggested scope:
 
-- keep TMDb ratings refreshed through the metadata preview importer
+- recheck verified TMDb detail receipts in small, reviewed scopes
 - compare IMDb snapshots by tconst, then review the private preview before any approved write
 - keep Letterboxd on hold pending verified source time and permission
 - monitor missing IMDb coverage in the ingestion health check

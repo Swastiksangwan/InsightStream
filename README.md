@@ -85,11 +85,13 @@ bounded collection, review, separately approved apply and verification.
 The two Indian movie reconciliations and Fallout IN/US converged. Development
 has 2,512 offers, 105 platforms and five verified availability scopes.
 
-**2E — private ratings review.** Development still holds 429 source ratings.
-The December IMDb file covers all 200 canonical IDs. The reviewed plan is
-50 inserts and 150 updates, pending permissions and approval. Letterboxd
-remains on hold. Follow the [ratings workflow](docs/data_ingestion_pipeline.md#9-ratings-pipeline)
-for the read-only preview, verification and explicit write gates.
+**December 15, 2026 — ratings.** The private development catalog has 479
+source ratings across 200 titles. IMDb and TMDb each cover all 200. The 79
+historical Letterboxd movie snapshots have no verified counts and carry zero
+scoring weight. The December IMDb import is complete. See the
+[ratings workflow](docs/data_ingestion_pipeline.md#9-ratings-pipeline)
+for the preferred IMDb file, independent TMDb receipt reviews, optional
+bounded collection and approval gates. Letterboxd ingestion remains on hold.
 
 Completed:
 
@@ -129,7 +131,7 @@ Completed:
 
 Next planned:
 
-- Complete and validate existing rating matches before adding more catalog titles.
+- Verify live TMDb freshness in small batches and resolve Letterboxd source permission and provenance before new imports.
 - Keep Prime Video IN/119 and US/9 distinct at source. Review new providers
   and proposed removals before further regional reconciliation.
 - Review source-signal quality and remaining schema/index differences using audit evidence.
@@ -555,6 +557,7 @@ Frontend validation, from the repository root:
 ```bash
 cd frontend
 npm run test:availability
+node --test tests/ratings-display.test.mjs
 npm run typecheck
 npm run build
 ```
@@ -576,7 +579,7 @@ See [Backend Testing](docs/backend_testing.md) for safety guarantees and command
 ## 14. Roadmap
 
 1. **Baseline and safety — Milestone 1 complete:** preserve the 200-title catalog, verify restorable private backups, isolate PostgreSQL tests, and document reproducible local commands. Keep these checks as the foundation for later work.
-2. **Data completeness and correctness:** validate existing IMDb/Letterboxd matches, fill supported aggregate-rating gaps, and distinguish missing data from intentionally unsupported review information. Check provenance before importing.
+2. **Data completeness and correctness:** preserve the completed IMDb coverage, verify TMDb freshness and Letterboxd identity, and distinguish missing data from intentionally unsupported review information. Check provenance before importing.
 3. **Pipeline stabilization:** monitor provider identity drift and expand controlled refresh/recovery evidence. Reduce duplicated manual steps before considering a scheduler.
 4. **Targeted architecture and schema work:** use the implemented migration checks and approval workflow, review the known index differences separately, and address demonstrated query/aggregation and maintenance problems.
 5. **Controlled expansion:** require satisfactory source coverage, refresh/reconciliation, quality checks, and reproducible imports before ingesting the remaining 75 configured targets in batches 8–10 or expanding further. Ordinary tests stay independent of catalog size.

@@ -137,6 +137,7 @@ export default async function ContentDetailPage({ params, searchParams }: Conten
             </div>
 
             <DetailSidebar
+              contentType={details.content.type}
               contentId={details.content.id}
               initialStatus={initialWatchState.status}
               initialMessage={initialWatchState.message}

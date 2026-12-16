@@ -40,9 +40,9 @@ detailed domain procedures in their owning guide rather than duplicating recipes
 | Regional availability refresh | Deployed on 017 | `analytics/scripts/refresh/refresh_availability.py` | `apply` only, reviewed digest + exact target required | IN/US complete snapshot reconciliation, authoritative empty protection, collection state and explicit geography. See the domain guide. |
 | Legacy combined availability/certification import | Additive compatibility path | `analytics/scripts/ingestion/fetch_tmdb_availability_certification.py`, `analytics/scripts/ingestion/import_availability_certification_from_preview.py` | Both domains can change with `--apply` | Not a refresh reconciler or certification-only importer. Requires a separate legacy operation review. |
 | Series refresh planner/fetch/import | Implemented | `analytics/scripts/refresh/plan_series_refresh.py`, `analytics/scripts/ingestion/fetch_tmdb_sample.py`, `analytics/scripts/ingestion/import_content_metadata_from_preview.py` | Planner/fetch no; import only with `--apply` | Plans refresh targets for active/recent series and refreshes dynamic lifecycle/status fields. |
-| TMDb ratings import | Implemented | `analytics/scripts/ingestion/import_content_ratings_from_preview.py` | Only with `--apply` | Imports TMDb vote data from the processed metadata preview into provider-neutral ratings tables. |
+| TMDb ratings import | Implemented | `analytics/scripts/ingestion/import_content_ratings_from_preview.py` | Only with `--apply` | Previews detail receipts. Optional bounded collection and separately approved ratings-only writes are documented in section 9. |
 | IMDb ratings import | Implemented | `analytics/scripts/ingestion/import_imdb_ratings.py` | Only with `--apply` | Requires acquisition time and canonical evidence. See section 9 for approval requirements. |
-| Letterboxd ratings preview/import | Implemented | `analytics/scripts/ingestion/preview_letterboxd_ratings_match.py`, `analytics/scripts/ingestion/import_letterboxd_ratings_from_preview.py` | Import only with `--apply` | Uses reviewed local dataset preview. Review text is ignored. Letterboxd is displayed as a dataset snapshot and excluded from InsightStream Score v1. |
+| Letterboxd ratings preview/import | Implemented | `analytics/scripts/ingestion/preview_letterboxd_ratings_match.py`, `analytics/scripts/ingestion/import_letterboxd_ratings_from_preview.py` | Import only with `--apply` | Historical previews are inspection-only. Require a licensed, dated, dual-ID site aggregate for any write. Letterboxd is displayed as a dataset snapshot and excluded from InsightStream Score v1. |
 | TMDb keywords preview/import | Implemented | `analytics/scripts/ingestion/build_tmdb_keywords_preview.py`, `analytics/scripts/ingestion/merge_tmdb_keywords_retry_preview.py`, `analytics/scripts/ingestion/import_tmdb_keywords_from_preview.py` | Import only with `--apply` | Fetches movie/TV keyword preview/report, supports retry/merge, and imports raw provider keywords into normalized keyword tables. |
 | Keyword-to-signal preview | Implemented, preview-only | `analytics/scripts/source_signals/build_keyword_signal_preview.py` | No | Reads imported TMDb keywords from DB, applies curated mapping config, and writes local source-signal preview/report JSON only. |
 | Source signal storage import | Implemented | `analytics/scripts/source_signals/import_source_signals_from_preview.py` | Only with `--write` | Imports current source signals and productized watch guidance from the clean preview into storage tables. |
@@ -87,7 +87,8 @@ export TMDB_VIDEO_LANGUAGES=en,null
 Local rating dataset paths:
 
 ```text
-analytics/datasets/imdb/title.ratings.tsv
+analytics/datasets/imdb/snapshots/2026-12-14/title.ratings-3.tsv
+analytics/datasets/imdb/title.ratings.tsv  (historical June comparison only)
 analytics/datasets/letterboxd/
 ```
 
@@ -668,7 +669,79 @@ Refresh import behavior:
 
 ## 9. Ratings Pipeline
 
+### TMDb rating pairs
+
+Use the ratings importer independently from metadata, series, video and availability
+refreshes. The historical processed metadata preview is no longer an import input.
+A default preview reads original detail JSON and matching collection sidecars under
+`analytics/raw/tmdb`. It makes no network calls and runs in a read-only transaction
+on the verified local development database. Run from the repository root.
+
+```bash
+umask 077
+mkdir -p "$HOME/Library/Application Support/InsightStream"
+R="$(mktemp -d "$HOME/Library/Application Support/InsightStream/ratings-XXXXXXXX")"
+python3 -B -m analytics.scripts.ingestion.import_content_ratings_from_preview \
+  --review "$R/catalog.json"
+python3 -B -m analytics.scripts.ingestion.import_content_ratings_from_preview \
+  --content-id 15 --content-id 19 --content-id 84 --review "$R/selected.json"
+```
+
+Each review path must be new and outside Git. Review `rows`, `counts`, `flags` and
+the printed `approval_sha256`. This digest covers canonical JSON, including source
+checksums, identities, existing TMDb rows and the other scoring inputs in scope.
+It differs from a file checksum. Confirm the latest approvals for this exact scope.
+
+Require agreement on movie/TV namespace, ID, title, year, movie IMDb ID, request signature,
+HTTP success, response hash and a timezone-aware collection time. Scores must be
+positive, at most 10 and fit three decimals. Counts must be positive integers.
+Both values come from one response. Older verified snapshots and legacy sidecars
+without a response hash are excluded. Never backfill that hash from today's file.
+A newer verified identical pair may advance freshness. Same-time disagreement,
+invalid evidence and identity conflicts require investigation or a narrower scope.
+Review any vote decrease or absolute rating movement of at least 0.3 before using
+`--acknowledge-outliers`.
+
+For a separately authorized live check, supply one to five unique content IDs,
+a **new** directory under the private review location and a configured TMDb token.
+Only `--collect` requests TMDb details, with at most one transport retry per ID.
+It writes private evidence and previews only. Preserve partial results if it fails.
+
+```bash
+python3 -B -m analytics.scripts.ingestion.import_content_ratings_from_preview \
+  --collect --cache-dir "$R/live" --content-id 84 --content-id 116 --review "$R/live.json"
+```
+
+After independent approval only, pause other writers, create a fresh restore-verified
+backup and set `MANIFEST` to its printed path. Set `APPROVED` to the reviewed digest
+for **selected.json**. The following example uses the three cached IDs above.
+For a live review, substitute its exact ID list, review file, digest and
+`--cache-dir "$R/live"` throughout, omitting `--collect`.
+
+```bash
+python3 -B backend/scripts/local_database.py backup
+python3 -B -m analytics.scripts.ingestion.import_content_ratings_from_preview \
+  --content-id 15 --content-id 19 --content-id 84 --review "$R/selected.json" \
+  --apply --confirm-database insightstream_db --backup-manifest "${MANIFEST:?}" \
+  --approval-sha256 "${APPROVED:?}"
+python3 -B -m analytics.scripts.ingestion.import_content_ratings_from_preview \
+  --content-id 15 --content-id 19 --content-id 84 --review "$R/after.json"
+python3 -B backend/scripts/local_database.py fingerprint
+```
+
+Apply checks the backup against development, locks identities and ratings, rebuilds
+the plan and verifies convergence within one transaction. Stop on drift and review
+again. Check for unchanged pairs in the new preview, and compare unaffected table
+and non-TMDb source fingerprints with the pre-apply evidence. Do not replay a
+previous approval after database changes.
+
 ### Reviewed IMDb snapshot
+
+The December import is complete. The importer requires an explicit file. Check
+the private `analytics/datasets/imdb/PREFERRED.md` and the decompressed December
+SHA-256 `aa1907aa431856eddd3cbf554c1ec77df01d3a429061b831610fefdfd73ac248`.
+For the next approved snapshot use a new dated path and pass December as
+`--previous-file`. Keep the June original as evidence.
 
 Run from the repository root. Store the decompressed official TSV and its
 earlier revision separately. The example uses the December 14 local acquisition
@@ -680,7 +753,7 @@ registry, current IMDb records, identity evidence, proposed values and flags.
 ```bash
 umask 077
 REVIEW_DIR="$(mktemp -d "$HOME/Library/Application Support/InsightStream/ratings-XXXXXXXX")"
-FILE="$HOME/Downloads/title.ratings-3.tsv"
+FILE=analytics/datasets/imdb/snapshots/2026-12-14/title.ratings-3.tsv
 OLD=analytics/datasets/imdb/title.ratings.tsv
 WHEN=2026-12-14T13:43:31Z
 shasum -a 256 "$OLD" "$FILE"
@@ -701,7 +774,7 @@ or any vote decrease against current or earlier data requires explicit review.
 This threshold is an operator review rule. A change alone does not prove error.
 Only use `--acknowledge-outliers` if every flagged ID was reviewed and approved.
 
-### Later application after permission and separate approval
+### Later IMDb application after permission and separate approval
 
 Stop other writers and create a restore-verified backup. Set `MANIFEST` to the
 printed manifest path, `APPROVED` to the independently approved preview digest,
@@ -745,9 +818,8 @@ separate. Use synthetic records with the protected runner for regression tests.
 - [TMDb requirements](https://developer.themoviedb.org/docs/faq) include the
   approved logo and specified notice in About or Credits for non-commercial
   API use. Check commercial licensing and redistribution separately. The
-  existing TMDb ratings importer reads `sample_mapping_preview.json`. Its
-  generation time alone cannot establish source freshness. Do not replay an
-  old preview or treat cached differences as authorized updates.
+  TMDb ratings importer uses original collection evidence. File modification
+  times and preview generation times cannot establish source freshness.
 - [Letterboxd terms](https://letterboxd.com/legal/terms-of-use/) restrict automated
   collection. [API access](https://letterboxd.com/api-beta/access/) is by request.
   A third-party dataset license does not establish rights to the underlying
@@ -757,8 +829,15 @@ separate. Use synthetic records with the protected runner for regression tests.
   Use `--include-ambiguous` only in dry runs. Never synthesize a source time.
   The existing June preview covers 80 movies. For inspection use
   `python3 -m analytics.scripts.ingestion.import_letterboxd_ratings_from_preview --include-ambiguous`
-  with the local database environment configured. No series, vote counts or
-  written reviews are imported. Zero-weight community snapshots do not score.
+  with the local database environment configured. It cannot authorize writes.
+  Only licensed, dated film aggregates can supply `letterboxd_rating` and
+  optional `letterboxd_rating_count` from one record. Never substitute
+  `mean_rating` or `num_ratings`. Verify both external IDs, film URL, title,
+  year and directors. A new snapshot cannot erase a known count. No series
+  or written reviews. Historical snapshots have unknown counts. The movie
+  card omits missing counts and retains the original scale. Letterboxd has
+  zero scoring weight. No [provider embed](https://letterboxd.com/about/embed-our-ratings/)
+  loads in the application.
 
 Health check flags:
 
@@ -1312,6 +1391,7 @@ Frontend build:
 ```bash
 cd frontend
 npm run test:availability
+node --test tests/ratings-display.test.mjs
 npm run typecheck
 npm run build
 ```

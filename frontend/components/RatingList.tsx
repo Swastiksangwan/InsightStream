@@ -2,6 +2,7 @@ import type { RatingSourceItem, RatingsResponse } from "@/types/content";
 
 type RatingListProps = {
   ratings: RatingsResponse;
+  contentType: "movie" | "series";
 };
 
 function formatSourceCategory(category?: string | null) {
@@ -13,6 +14,11 @@ function formatSourceCategory(category?: string | null) {
 }
 
 function formatVoteCount(source: RatingSourceItem) {
+  if (isLetterboxdSource(source)) {
+    const count = source.vote_count;
+    if (!count || !Number.isSafeInteger(count) || count < 1) return null;
+    return `${count.toLocaleString("en-US")} ${count === 1 ? "rating" : "ratings"}`;
+  }
   if (source.rating_count_label) {
     return source.rating_count_label;
   }
@@ -36,6 +42,11 @@ function formatScore(value?: number | null) {
 }
 
 function formatRawRating(source: RatingSourceItem) {
+  if (isLetterboxdSource(source)) {
+    const score = source.raw_score;
+    if (source.raw_score_scale !== 5 || !score || score < 0.5 || score > 5) return null;
+    return `${score}/5`;
+  }
   const rawScore = formatScore(source.raw_score);
   const rawScale = formatScore(source.raw_score_scale);
 
@@ -52,7 +63,7 @@ function isLetterboxdSource(source: RatingSourceItem) {
 
 function formatSourceLabel(source: RatingSourceItem) {
   const baseLabel = isLetterboxdSource(source)
-    ? "Film-community signal · Snapshot source"
+    ? "Audience snapshot"
     : formatSourceCategory(source.source_category);
 
   return `${baseLabel}${source.rating_url ? " · Open source page" : ""}`;
@@ -123,8 +134,10 @@ function getInsightCopy(ratings: RatingsResponse) {
   return "Vote-backed rating average.";
 }
 
-export function RatingList({ ratings }: RatingListProps) {
-  const sources = ratings?.sources ?? [];
+export function RatingList({ ratings, contentType }: RatingListProps) {
+  const sources = (ratings?.sources ?? []).filter(
+    (source) => !isLetterboxdSource(source) || (contentType === "movie" && formatRawRating(source)),
+  );
 
   if (sources.length === 0) {
     return (
@@ -177,11 +190,11 @@ export function RatingList({ ratings }: RatingListProps) {
                     : Math.round(source.normalized_score)}
               </strong>
 
-              <p>
-                {isLetterboxd
-                  ? "Snapshot rating; live score may differ."
-                  : `${rawRating ?? "Rating scale unavailable"}${voteCount ? ` · ${voteCount}` : ""}`}
-              </p>
+              {isLetterboxd ? (
+                voteCount && <p>{voteCount}</p>
+              ) : (
+                <p>{rawRating ?? "Rating scale unavailable"}{voteCount && ` · ${voteCount}`}</p>
+              )}
             </>
           );
 

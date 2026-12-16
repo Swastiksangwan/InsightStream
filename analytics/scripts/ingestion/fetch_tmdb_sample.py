@@ -25,6 +25,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
@@ -996,6 +997,11 @@ def format_rating_count_label(vote_count: int | None) -> str | None:
     return f"{vote_count:,} votes"
 
 
+def valid_rating_pair(score, votes):
+    return (type(score) in (int, float, Decimal) and Decimal(str(score)).is_finite()
+            and 0 < score <= 10 and type(votes) is int and 1 <= votes <= 2147483647)
+
+
 def build_tmdb_rating_preview(
     details: dict[str, Any],
     notes: list[str],
@@ -1003,29 +1009,11 @@ def build_tmdb_rating_preview(
     vote_average = details.get("vote_average")
     vote_count = details.get("vote_count")
 
-    if vote_average is None:
-        notes.append("Missing vote_average; TMDb rating skipped.")
+    if not valid_rating_pair(vote_average, vote_count):
+        notes.append("Missing or invalid TMDb rating pair; skipped.")
         return []
 
-    if not isinstance(vote_average, (int, float)):
-        notes.append("Invalid vote_average; TMDb rating skipped.")
-        return []
-
-    if vote_average < 0 or vote_average > 10:
-        notes.append(
-            "vote_average outside expected 0-10 range; normalized score was clamped."
-        )
-
-    cleaned_vote_count = None
-    if vote_count is None:
-        notes.append("Missing vote_count; TMDb rating vote_count preserved as null.")
-    elif isinstance(vote_count, int) and vote_count >= 0:
-        cleaned_vote_count = vote_count
-    else:
-        notes.append("Invalid vote_count; TMDb rating vote_count preserved as null.")
-
-    normalized_score = max(0, min(100, float(vote_average) * 10))
-
+    normalized_score = float(vote_average) * 10
     return [
         {
             "source_name": "tmdb",
@@ -1034,8 +1022,8 @@ def build_tmdb_rating_preview(
             "raw_score": float(vote_average),
             "raw_score_scale": 10,
             "normalized_score": round(normalized_score, 2),
-            "vote_count": cleaned_vote_count,
-            "rating_count_label": format_rating_count_label(cleaned_vote_count),
+            "vote_count": vote_count,
+            "rating_count_label": format_rating_count_label(vote_count),
             "rating_url": None,
             "source_payload": {
                 "vote_average": vote_average,

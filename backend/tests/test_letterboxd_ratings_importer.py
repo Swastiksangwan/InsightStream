@@ -31,6 +31,9 @@ class FakeResult:
     def first(self):
         return self.row
 
+    def all(self):
+        return [self.row]
+
 
 class FakeConnection:
     def __init__(self, existing_rating=None):
@@ -55,6 +58,10 @@ class FakeConnection:
             )
         if "FROM content_ratings" in query_text:
             return FakeResult(self.existing_rating)
+        if "FROM content c" in query_text:
+            return FakeResult(dict(id=123, title="Oppenheimer", year=2023,
+                                   external_ids={"imdb": "tt15398776", "tmdb": "872585"},
+                                   directors=["Christopher Nolan"]))
         if "FROM content" in query_text:
             return FakeResult(
                 {"id": params["content_id"], "title": "Oppenheimer", "content_type": "movie"}
@@ -194,7 +201,7 @@ def test_letterboxd_importer_apply_writes_matching_rating():
 
     stats = importer.process_preview(
         conn,
-        preview_payload([preview_item()]),
+        preview_payload([aggregate()]),
         Path("preview.json"),
         include_ambiguous=False,
         apply=True,
@@ -282,3 +289,75 @@ def test_generation_time_is_not_letterboxd_source_evidence():
     assert conn.write_queries == []
     assert importer.process_preview(conn, payload, Path("preview.json"), False, False).inserted_ratings == 1
     assert conn.write_queries == []
+
+
+def aggregate(**overrides):
+    item = preview_item()
+    item["letterboxd"] = dict(title="Oppenheimer", year=2023, directors=["Christopher Nolan"],
+                               url="https://letterboxd.com/film/oppenheimer-2023/",
+                               film_slug="oppenheimer-2023", tmdb_id=872585, imdb_id="tt15398776",
+                               letterboxd_rating=4.2, letterboxd_rating_count=12345,
+                               mean_rating=3.7, num_ratings=503)
+    item["letterboxd"].update(overrides)
+    return item
+
+
+@pytest.mark.parametrize("change", [
+    {"tmdb_id": 1}, {"imdb_id": None}, {"directors": ["Other"]}, {"year": 1999},
+    {"title": "Wrong film"}, {"film_slug": "colliding-url"}, {"url": "https://example.invalid/"},
+])
+def test_conflicting_canonical_ids_or_metadata_rejected(change):
+    imp = load_letterboxd_importer_module()
+    conn = FakeConnection()
+    with pytest.raises(imp.LetterboxdRatingsImportError, match="identity"):
+        imp.process_preview(conn, preview_payload([aggregate(**change)]), Path("test"), False, True)
+    assert not conn.write_queries
+
+
+@pytest.mark.parametrize("change", [
+    {"letterboxd_rating": 0.4}, {"letterboxd_rating": 5.1}, {"letterboxd_rating": None},
+    {"letterboxd_rating_count": 0}, {"letterboxd_rating_count": -1},
+    {"letterboxd_rating_count": True}, {"letterboxd_rating_count": 1.2},
+    {"raw_score_scale": 10},
+])
+def test_invalid_site_values_do_not_use_sample_means(change):
+    imp = load_letterboxd_importer_module()
+    stats = imp.ImportStats(mode="DRY RUN", preview_path="test")
+    assert imp.rating_record_from_preview_item(aggregate(**change), None, False, "test", stats) is None
+
+
+def test_missing_site_count_does_not_use_sample_count():
+    imp = load_letterboxd_importer_module()
+    stats = imp.ImportStats(mode="DRY RUN", preview_path="test")
+    result = imp.rating_record_from_preview_item(
+        aggregate(letterboxd_rating_count=None), None, False, "test", stats)
+    assert result.raw_score == 4.2 and result.vote_count is result.rating_count_label is None
+    item = aggregate()
+    del item["letterboxd"]["letterboxd_rating"]
+    assert imp.rating_record_from_preview_item(item, None, False, "test", stats) is None
+
+
+def test_aggregate_pair_round_trip_isolated(db_session):
+    imp = load_letterboxd_importer_module()
+    conn = db_session.connection()
+    movie = next(m for m in imp.read_local_movies(conn) if m.title == "Interstellar")
+    assert movie.directors
+    item = aggregate(title=movie.title, directors=movie.directors, year=movie.year,
+                     imdb_id=movie.external_ids["imdb"], tmdb_id=int(movie.external_ids["tmdb"]),
+                     film_slug="interstellar", url="https://letterboxd.com/film/interstellar/")
+    item.update(content_id=movie.content_id, local_title=movie.title, local_year=movie.year)
+    payload = preview_payload([item])
+    assert imp.process_preview(conn, payload, Path("fixture"), False, True).inserted_ratings == 1
+    source = imp.fetch_rating_source(conn, "letterboxd")
+    row = imp.fetch_content_rating(conn, movie.content_id, source["id"])
+    assert source["weight"] == 0 and row["normalized_score"] == 84
+    assert row["vote_count"] == 12345 and row["rating_count_label"] == "12,345 ratings"
+    assert "mean_rating" not in row["source_payload"]
+    assert imp.process_preview(conn, payload, Path("fixture"), False, True).unchanged_ratings == 1
+    payload["source_collected_at"] = "2026-07-25T00:00:00Z"
+    assert imp.process_preview(conn, payload, Path("fixture"), False, True).updated_ratings == 1
+    assert imp.fetch_content_rating(conn, movie.content_id, source["id"])["fetched_at"] == datetime(2026, 7, 25)
+    item["letterboxd"].update(letterboxd_rating_count=None)
+    payload["source_collected_at"] = "2026-07-29T00:00:00Z"
+    with pytest.raises(imp.LetterboxdRatingsImportError, match="conflicting"):
+        imp.process_preview(conn, payload, Path("fixture"), False, True)

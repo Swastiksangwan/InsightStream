@@ -5,7 +5,7 @@ Dry-run or apply Letterboxd ratings from the reviewed match preview.
 This script:
 - reads analytics/processed/letterboxd/letterboxd_rating_match_preview.json
 - requires DATABASE_URL for dry-run comparison and apply mode
-- matches content by preview content_id only
+- checks both canonical film IDs, the release year and director before application
 - imports high-confidence matches by default
 - exposes ambiguous matches for review only
 - requires --apply before writing to PostgreSQL
@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -34,8 +35,12 @@ from typing import Any
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-
 from analytics.scripts.common.paths import REPO_ROOT
+from analytics.scripts.ingestion.preview_letterboxd_ratings_match import (
+    director_overlap, normalize_title, read_local_movies,
+)
+
+
 DEFAULT_PREVIEW_PATH = (
     REPO_ROOT
     / "analytics"
@@ -44,28 +49,7 @@ DEFAULT_PREVIEW_PATH = (
     / "letterboxd_rating_match_preview.json"
 )
 DATABASE_URL_ENV = "DATABASE_URL"
-LETTERBOXD_SOURCE = {
-    "source_name": "letterboxd",
-    "display_name": "Letterboxd",
-    "source_category": "audience",
-    "raw_score_scale_default": 5,
-    "weight": 0.0,
-    "is_active": True,
-    "source_url": "https://letterboxd.com/",
-    "notes": (
-        "Letterboxd ratings imported from a manually reviewed local dataset "
-        "match preview. Vote counts are unavailable, reviews are not imported, "
-        "and this source is excluded from InsightStream Score v1."
-    ),
-}
 IMPORTABLE_STATUSES = {"high_confidence", "ambiguous"}
-
-
-@dataclass(frozen=True)
-class ContentMatch:
-    content_id: int
-    title: str
-    content_type: str
 
 
 @dataclass(frozen=True)
@@ -77,8 +61,8 @@ class LetterboxdRatingRecord:
     raw_score: float
     raw_score_scale: float
     normalized_score: float
-    vote_count: None
-    rating_count_label: None
+    vote_count: int | None
+    rating_count_label: str | None
     rating_url: str | None
     source_payload: dict[str, Any]
     fetched_at: datetime | None
@@ -252,94 +236,28 @@ def fetch_rating_source(conn: Any, source_name: str):
     ).mappings().first()
 
 
-def insert_or_update_letterboxd_rating_source(conn: Any) -> int:
-    row = conn.execute(
-        text(
-            """
-            INSERT INTO rating_sources (
-                source_name,
-                display_name,
-                source_category,
-                raw_score_scale_default,
-                weight,
-                is_active,
-                source_url,
-                notes
-            )
-            VALUES (
-                :source_name,
-                :display_name,
-                :source_category,
-                :raw_score_scale_default,
-                :weight,
-                :is_active,
-                :source_url,
-                :notes
-            )
-            ON CONFLICT (source_name) DO UPDATE
-            SET
-                display_name = EXCLUDED.display_name,
-                source_category = EXCLUDED.source_category,
-                raw_score_scale_default = EXCLUDED.raw_score_scale_default,
-                weight = EXCLUDED.weight,
-                is_active = EXCLUDED.is_active,
-                source_url = EXCLUDED.source_url,
-                notes = EXCLUDED.notes,
-                updated_at = CURRENT_TIMESTAMP
-            RETURNING id;
-            """
-        ),
-        LETTERBOXD_SOURCE,
-    ).mappings().first()
-    return row["id"]
-
-
-def ensure_letterboxd_rating_source(conn: Any, stats: ImportStats, apply: bool) -> int:
-    source = fetch_rating_source(conn, "letterboxd")
-    if source is None:
-        stats.rating_sources_inserted += 1
-        if apply:
-            return insert_or_update_letterboxd_rating_source(conn)
-        return -1
-
-    changed = any(
-        not values_equal(source.get(field), LETTERBOXD_SOURCE[field])
-        for field in (
-            "display_name",
-            "source_category",
-            "raw_score_scale_default",
-            "weight",
-            "is_active",
-        )
-    )
-    if changed:
-        stats.rating_sources_updated += 1
-        if apply:
-            return insert_or_update_letterboxd_rating_source(conn)
-
-    return source["id"]
-
-
-def fetch_content(conn: Any, content_id: int) -> ContentMatch | None:
-    row = conn.execute(
-        text(
-            """
-            SELECT id, title, content_type
-            FROM content
-            WHERE id = :content_id;
-            """
-        ),
-        {"content_id": content_id},
-    ).mappings().first()
-
-    if row is None:
-        return None
-
-    return ContentMatch(
-        content_id=row["id"],
-        title=row["title"],
-        content_type=row["content_type"],
-    )
+def verify_movie(movie, item):
+    """Apply needs independently supplied film IDs. An old title/slug match is insufficient."""
+    film = item["letterboxd"]
+    ids = movie.external_ids
+    slug = film.get("film_slug")
+    title = film.get("title")
+    if isinstance(title, str):
+        title = title.removesuffix(f" ({movie.year})")
+    if (item.get("match_status") != "high_confidence"
+            or not re.fullmatch(r"tt[0-9]{7,}", ids.get("imdb", ""))
+            or film.get("imdb_id") != ids["imdb"]
+            or type(film.get("tmdb_id")) is not int or film["tmdb_id"] <= 0
+            or str(film["tmdb_id"]) != ids.get("tmdb")
+            or not re.fullmatch(r"[a-z0-9-]+", slug or "")
+            or film.get("url") != f"https://letterboxd.com/film/{slug}/"
+            or not movie.year or film.get("year") != movie.year
+            or not isinstance(title, str) or not normalize_title(title)
+            or normalize_title(title) != normalize_title(movie.title)
+            or not isinstance(film.get("directors"), list)
+            or not all(isinstance(d, str) for d in film["directors"])
+            or not director_overlap(movie.directors, film["directors"])):
+        raise LetterboxdRatingsImportError("Unverified or conflicting film identity. Review manually.")
 
 
 def fetch_content_rating(conn: Any, content_id: int, rating_source_id: int):
@@ -409,19 +327,31 @@ def rating_record_from_preview_item(
         stats.warnings.append(f"{local_title}: missing Letterboxd match object; skipped.")
         return None
 
-    raw_score = clean_float(letterboxd.get("raw_score"))
-    raw_score_scale = clean_float(letterboxd.get("raw_score_scale"))
+    # A provider aggregate and its count must come from the same film row.
+    # Legacy previews are inspection-only. Never fall back to sample statistics.
+    aggregate = "letterboxd_rating" in letterboxd
+    if not aggregate and {"mean_rating", "num_ratings", "letterboxd_rating_count"} & letterboxd.keys():
+        stats.skipped_invalid_rows += 1
+        return None
+    raw_score = clean_float(letterboxd.get("letterboxd_rating" if aggregate else "raw_score"))
+    raw_score_scale = 5 if aggregate else clean_float(letterboxd.get("raw_score_scale"))
+    votes = letterboxd.get("letterboxd_rating_count") if aggregate else None
+    if votes is not None and (type(votes) is not int or not 1 <= votes <= 2147483647):
+        stats.skipped_invalid_rows += 1
+        return None
     rating_url = clean_text(letterboxd.get("url"))
     if raw_score is None:
         stats.skipped_invalid_rows += 1
         stats.warnings.append(f"{local_title}: missing Letterboxd raw_score; skipped.")
         return None
-    if raw_score_scale != 5 or not 0 < raw_score <= 5:
+    if (raw_score_scale != 5 or not 0.5 <= raw_score <= 5
+            or (aggregate and letterboxd.get("raw_score_scale", 5) != 5)
+            or round(raw_score, 3) != raw_score):
         stats.skipped_invalid_rows += 1
         stats.warnings.append(f"{local_title}: invalid Letterboxd score or scale; skipped.")
         return None
 
-    normalized_score = max(0, min(100, raw_score / raw_score_scale * 100))
+    normalized_score = raw_score * 20
     stats.eligible_rows += 1
     if match_status == "high_confidence":
         stats.selected_high_confidence_rows += 1
@@ -438,6 +368,11 @@ def rating_record_from_preview_item(
         "dataset_snapshot_source": dataset_file,
     }
 
+    if aggregate:
+        source_payload.update({k: letterboxd.get(k) for k in (
+            "film_slug", "imdb_id", "tmdb_id", "letterboxd_rating", "letterboxd_rating_count"
+        )})
+
     return LetterboxdRatingRecord(
         content_id=content_id,
         local_title=local_title,
@@ -446,8 +381,8 @@ def rating_record_from_preview_item(
         raw_score=raw_score,
         raw_score_scale=raw_score_scale,
         normalized_score=round(normalized_score, 2),
-        vote_count=None,
-        rating_count_label=None,
+        vote_count=votes,
+        rating_count_label=f"{votes:,} ratings" if votes else None,
         rating_url=rating_url,
         source_payload=source_payload,
         fetched_at=fetched_at,
@@ -475,7 +410,8 @@ def rating_update_plan(
     if not json_equal(existing.get("source_payload"), rating.source_payload):
         updates["source_payload"] = rating.source_payload
 
-    if updates:
+    if updates or (rating.fetched_at and existing.get("fetched_at")
+                   and rating.fetched_at > existing["fetched_at"]):
         updates["fetched_at"] = rating.fetched_at
 
     return updates
@@ -507,8 +443,8 @@ def insert_content_rating(
                 :raw_score,
                 :raw_score_scale,
                 :normalized_score,
-                NULL,
-                NULL,
+                :vote_count,
+                :rating_count_label,
                 :rating_url,
                 CAST(:source_payload AS JSONB),
                 :fetched_at
@@ -522,6 +458,8 @@ def insert_content_rating(
             "raw_score": rating.raw_score,
             "raw_score_scale": rating.raw_score_scale,
             "normalized_score": rating.normalized_score,
+            "vote_count": rating.vote_count,
+            "rating_count_label": rating.rating_count_label,
             "rating_url": rating.rating_url,
             "source_payload": json_param(rating.source_payload),
             "fetched_at": rating.fetched_at,
@@ -572,7 +510,17 @@ def process_preview(
     collected = preview.get("source_collected_at")
     fetched_at = source_timestamp(collected) if apply or collected else None
     dataset_file = clean_text(preview.get("dataset_file"))
-    rating_source_id = ensure_letterboxd_rating_source(conn, stats, apply)
+    if apply:
+        conn.execute(text("SET LOCAL lock_timeout='3s'"))
+        conn.execute(text("LOCK TABLE public.content, public.external_ids, public.content_people, "
+                          "public.people, public.rating_sources IN SHARE MODE"))
+        conn.execute(text("LOCK TABLE public.content_ratings IN SHARE ROW EXCLUSIVE MODE"))
+    source = fetch_rating_source(conn, "letterboxd")
+    if not source or source["weight"] != 0 or source["raw_score_scale_default"] != 5 or not source["is_active"]:
+        raise LetterboxdRatingsImportError("Expected the existing display-only Letterboxd source.")
+    rating_source_id = source["id"]
+    movies = {m.content_id: m for m in read_local_movies(conn)}
+    seen_ids, seen_urls = set(), set()
 
     for item in preview.get("items", []):
         rating = rating_record_from_preview_item(
@@ -585,19 +533,28 @@ def process_preview(
         if rating is None:
             continue
 
-        content = fetch_content(conn, rating.content_id)
+        content = movies.get(rating.content_id)
         if content is None:
             stats.missing_content_matches += 1
             stats.warnings.append(
                 f"{rating.local_title}: no content row found for content_id {rating.content_id}; skipped."
             )
             continue
-        if content.content_type != "movie" or content.title != rating.local_title:
+        if content.title != rating.local_title:
             stats.skipped_invalid_rows += 1
             stats.warnings.append(
                 f"{rating.local_title}: content_id {rating.content_id} is not the expected movie; skipped."
             )
             continue
+
+        if rating.content_id in seen_ids or rating.rating_url in seen_urls:
+            raise LetterboxdRatingsImportError("Duplicate movie or URL in snapshot.")
+        seen_ids.add(rating.content_id)
+        seen_urls.add(rating.rating_url)
+        if apply or "letterboxd_rating" in item["letterboxd"]:
+            if "letterboxd_rating" not in item["letterboxd"] or not dataset_file:
+                raise LetterboxdRatingsImportError("Require a film-level aggregate and dataset provenance.")
+            verify_movie(content, item)
 
         existing = fetch_content_rating(conn, rating.content_id, rating_source_id)
         if existing is None:
@@ -609,7 +566,8 @@ def process_preview(
         updates = rating_update_plan(dict(existing), rating)
         if updates:
             if apply and (not existing.get("fetched_at") or existing["fetched_at"] >= fetched_at
-                          or existing["rating_url"] != rating.rating_url):
+                          or existing["rating_url"] != rating.rating_url
+                          or (existing["vote_count"] is not None and rating.vote_count is None)):
                 raise LetterboxdRatingsImportError("Unverified, older or conflicting Letterboxd evidence.")
             if apply:
                 update_content_rating(conn, existing["id"], updates)
@@ -684,6 +642,7 @@ def main() -> int:
             from scripts.migration_database import verify_target, verify_url
             verify_url(database_url, "insightstream_db")
             with engine.begin() as conn:
+                conn.execute(text("SET LOCAL search_path=pg_catalog,public"))
                 verify_target(conn.connection.driver_connection, "insightstream_db", write=True)
                 stats = process_preview(
                     conn,

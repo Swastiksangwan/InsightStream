@@ -12,6 +12,7 @@ import type {
 
 type DetailSidebarProps = {
   contentId: number;
+  contentType: "movie" | "series";
   initialStatus: WatchStatus;
   initialMessage?: string;
   platforms: PlatformAvailability[];
@@ -22,6 +23,7 @@ type DetailSidebarProps = {
 
 export function DetailSidebar({
   contentId,
+  contentType,
   initialStatus,
   initialMessage,
   platforms,
@@ -38,7 +40,7 @@ export function DetailSidebar({
       />
       <SeriesInfoPanel seriesMetadata={seriesMetadata} />
       <PlatformList platforms={platforms} availability={availability} />
-      <RatingList ratings={ratings} />
+      <RatingList ratings={ratings} contentType={contentType} />
     </aside>
   );
 }

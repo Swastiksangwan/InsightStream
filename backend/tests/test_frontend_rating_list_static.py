@@ -21,10 +21,11 @@ def test_ratings_card_uses_scoring_source_language():
 def test_letterboxd_card_uses_snapshot_language_without_fake_vote_count():
     source = rating_list_source()
 
-    assert "Film-community signal" in source
-    assert "Snapshot source" in source
+    assert "Audience snapshot" in source
+    assert "Number.isSafeInteger(count)" in source
     assert "Open source page" in source
-    assert "Snapshot rating; live score may differ." in source
+    assert "voteCount && <p>{voteCount}</p>" in source
+    assert 'contentType === "movie"' in source
     assert "isLetterboxd" in source
 
 
