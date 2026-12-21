@@ -199,140 +199,31 @@ def expected_home_recent_titles(db_session, limit):
 
 
 def expected_top_rated_rows(db_session, limit, content_type=None):
-    params = {
-        "limit": limit,
-        "minimum_vote_count": MINIMUM_VOTE_COUNT_FOR_UNIFIED_SCORE,
-    }
-    content_type_filter = ""
-    if content_type:
-        content_type_filter = "AND c.content_type = :content_type"
-        params["content_type"] = content_type
-
-    rows = db_session.execute(
-        text(
-            f"""
-            WITH rating_summary AS (
-                SELECT
-                    cr.content_id,
-                    ROUND(
-                        SUM(
-                            CASE
-                                WHEN cr.normalized_score IS NOT NULL
-                                 AND COALESCE(rs.weight, 0) > 0
-                                 AND cr.vote_count IS NOT NULL
-                                 AND cr.vote_count >= :minimum_vote_count
-                                THEN cr.normalized_score * COALESCE(rs.weight, 0)
-                                ELSE 0
-                            END
-                        )
-                        / NULLIF(
-                            SUM(
-                                CASE
-                                    WHEN cr.normalized_score IS NOT NULL
-                                     AND COALESCE(rs.weight, 0) > 0
-                                     AND cr.vote_count IS NOT NULL
-                                     AND cr.vote_count >= :minimum_vote_count
-                                    THEN COALESCE(rs.weight, 0)
-                                    ELSE 0
-                                END
-                            ),
-                            0
-                        )
-                    )::INTEGER AS unified_score,
-                    COUNT(*) AS source_count,
-                    COUNT(*) FILTER (
-                        WHERE cr.normalized_score IS NOT NULL
-                          AND COALESCE(rs.weight, 0) > 0
-                          AND cr.vote_count IS NOT NULL
-                          AND cr.vote_count >= :minimum_vote_count
-                    ) AS scoring_source_count
+    # Independent oracle: filter to contributors before grouping. Display-only
+    # rows cannot affect either the weighted mean or the eligible count.
+    return db_session.execute(
+        text("""
+            WITH eligible AS (
+                SELECT cr.content_id,
+                       SUM(cr.normalized_score * rs.weight) / SUM(rs.weight) AS mean_score,
+                       COUNT(*) AS scoring_source_count
                 FROM content_ratings cr
                 JOIN rating_sources rs ON rs.id = cr.rating_source_id
-                WHERE rs.is_active = TRUE
+                WHERE rs.is_active AND rs.weight > 0
+                  AND cr.normalized_score IS NOT NULL
+                  AND cr.vote_count >= :minimum_votes
                 GROUP BY cr.content_id
             )
-            SELECT
-                c.title,
-                c.year,
-                rating_summary.unified_score,
-                rating_summary.source_count,
-                rating_summary.scoring_source_count
-            FROM content c
-            JOIN rating_summary ON rating_summary.content_id = c.id
-            WHERE rating_summary.unified_score IS NOT NULL
-              {content_type_filter}
-            ORDER BY
-                rating_summary.unified_score DESC NULLS LAST,
-                rating_summary.scoring_source_count DESC NULLS LAST,
-                rating_summary.source_count DESC NULLS LAST,
-                c.year DESC NULLS LAST,
-                c.title ASC
-            LIMIT :limit;
-            """
-        ),
-        params,
+            SELECT c.id, c.title, e.mean_score, ROUND(e.mean_score)::INTEGER AS unified_score,
+                   e.scoring_source_count
+            FROM content c JOIN eligible e ON e.content_id = c.id
+            WHERE (:kind IS NULL OR c.content_type = :kind)
+            ORDER BY e.mean_score DESC, e.scoring_source_count DESC,
+                     c.year DESC NULLS LAST, c.title, c.id
+            LIMIT :limit
+        """),
+        {"kind": content_type, "minimum_votes": MINIMUM_VOTE_COUNT_FOR_UNIFIED_SCORE, "limit": limit},
     ).mappings().all()
-    return [dict(row) for row in rows]
-
-
-def first_top_rated_tie_group(db_session):
-    rows = db_session.execute(
-        text(
-            """
-            WITH rating_summary AS (
-                SELECT
-                    cr.content_id,
-                    ROUND(
-                        SUM(
-                            CASE
-                                WHEN cr.normalized_score IS NOT NULL
-                                 AND COALESCE(rs.weight, 0) > 0
-                                 AND cr.vote_count IS NOT NULL
-                                 AND cr.vote_count >= :minimum_vote_count
-                                THEN cr.normalized_score * COALESCE(rs.weight, 0)
-                                ELSE 0
-                            END
-                        )
-                        / NULLIF(
-                            SUM(
-                                CASE
-                                    WHEN cr.normalized_score IS NOT NULL
-                                     AND COALESCE(rs.weight, 0) > 0
-                                     AND cr.vote_count IS NOT NULL
-                                     AND cr.vote_count >= :minimum_vote_count
-                                    THEN COALESCE(rs.weight, 0)
-                                    ELSE 0
-                                END
-                            ),
-                            0
-                        )
-                    )::INTEGER AS unified_score,
-                    COUNT(*) AS source_count,
-                    COUNT(*) FILTER (
-                        WHERE cr.normalized_score IS NOT NULL
-                          AND COALESCE(rs.weight, 0) > 0
-                          AND cr.vote_count IS NOT NULL
-                          AND cr.vote_count >= :minimum_vote_count
-                    ) AS scoring_source_count
-                FROM content_ratings cr
-                JOIN rating_sources rs ON rs.id = cr.rating_source_id
-                WHERE rs.is_active = TRUE
-                GROUP BY cr.content_id
-            )
-            SELECT
-                rating_summary.unified_score,
-                COUNT(*) AS tied_count
-            FROM rating_summary
-            WHERE rating_summary.unified_score IS NOT NULL
-            GROUP BY rating_summary.unified_score
-            HAVING COUNT(*) > 1
-            ORDER BY rating_summary.unified_score DESC
-            LIMIT 1;
-            """
-        ),
-        {"minimum_vote_count": MINIMUM_VOTE_COUNT_FOR_UNIFIED_SCORE},
-    ).mappings().first()
-    return dict(rows) if rows else None
 
 
 def recent_content_count(db_session, content_type=None):
@@ -1307,28 +1198,35 @@ def test_get_top_rated_content(client, db_session):
 
 
 def test_top_rated_content_uses_scoring_source_tiebreaker(client, db_session):
-    tie_group = first_top_rated_tie_group(db_session)
-    if not tie_group:
-        pytest.skip("No tied unified-score group exists in this fixture.")
+    # The older title must win on eligible count even if the tie spans pages.
+    single, double = db_session.execute(text("""
+        INSERT INTO content (title, year, content_type)
+        VALUES ('Single', 2025, 'movie'), ('Double', 1999, 'movie') RETURNING id
+    """)).scalars()
+    db_session.execute(text("""
+        INSERT INTO content_ratings (content_id, rating_source_id, normalized_score, vote_count)
+        SELECT c.id, s.id, 87.25, 100 FROM content c CROSS JOIN rating_sources s
+        WHERE (c.id IN (:single, :double) AND s.source_name = 'tmdb')
+           OR (c.id = :double AND s.source_name = 'imdb')
+    """), {"single": single, "double": double})
+    db_session.commit()  # The protected HTTP client reads via a separate session.
+    expected_rows = expected_top_rated_rows(db_session, limit=None)
+    tied_rows = [r for r in expected_rows if r["id"] in (single, double)]
+    assert [r["id"] for r in tied_rows] == [double, single]
+    assert tied_rows[0]["mean_score"] == tied_rows[1]["mean_score"]
+    response_tied_rows = []
+    for offset in range(0, len(expected_rows), 100):
+        response = client.get(f"/content/top-rated?limit=100&offset={offset}")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == len(expected_rows)
+        assert [r["id"] for r in data["items"]] == [
+            r["id"] for r in expected_rows[offset:offset + 100]
+        ]
+        response_tied_rows.extend(r for r in data["items"] if r["id"] in (single, double))
 
-    expected_rows = expected_top_rated_rows(db_session, limit=100)
-    tied_rows = [
-        row
-        for row in expected_rows
-        if row["unified_score"] == tie_group["unified_score"]
-    ]
-    if len({row["scoring_source_count"] for row in tied_rows}) < 2:
-        pytest.skip("Tied unified-score group has no scoring-source-count variation.")
-
-    response = client.get("/content/top-rated?limit=100")
-    data = response.json()
-    response_tied_rows = [
-        item
-        for item in data["items"]
-        if item["unified_score"] == tie_group["unified_score"]
-    ]
-
-    assert response.status_code == 200
+    assert [item["id"] for item in response_tied_rows] == [row["id"] for row in tied_rows]
+    assert [item["scoring_source_count"] for item in response_tied_rows] == [2, 1]
     assert [
         item["scoring_source_count"] for item in response_tied_rows
     ] == sorted(

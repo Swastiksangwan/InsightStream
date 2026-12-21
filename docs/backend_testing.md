@@ -230,12 +230,33 @@ navigation tests, type checking and the production build passed. See the
 [availability guide](availability_reconciliation.md) for focused test/apply commands.
 
 
-An early combined-discovery regression used `SELECT DISTINCT` with
-`ORDER BY cs.unified_score` without selecting that sort expression. PostgreSQL
-rejected filtered `sort_by=top_rated` queries. The existing fix selects an internal
-`sort_unified_score` value while `build_content_object()` preserves the public
-response shape. This history remains a reason to retain genuine PostgreSQL
-endpoint coverage alongside pure tests.
+### Top Rated ranking
+
+From the repository root with the protected test database configured, run
+
+```bash
+python3 backend/scripts/local_database.py check-test
+python3 backend/scripts/run_tests.py backend/tests/test_top_rated_policy.py backend/tests/test_content_read_endpoints.py backend/tests/test_search_endpoints.py backend/tests/test_insight_summary_service.py -q -rs
+python3 backend/scripts/run_tests.py backend/tests/test_content_ratings_importer.py::test_scoped_transaction_and_convergence -q -rs
+python3 backend/scripts/run_tests.py -q -rs
+```
+
+Policy C orders the dedicated endpoint, sorted discovery and the homepage
+Top Rated pool by the numeric mean before pagination or truncation. PostgreSQL
+requires each ORDER BY expression in the discovery SELECT DISTINCT projection.
+`build_content_object()` omits the private mean and sort count. Missing and
+zero eligible counts tie for sorting unscored titles. The final ID stabilizes
+pages on a fixed snapshot. A ratings refresh can still move titles between pages.
+Keep weekly, platform, mood, recent and binge selection rules separate.
+
+The protected tests compare PostgreSQL numeric means with Decimal detail
+badges and insight signals at half points. They exercise vote transitions,
+poster eligibility and ties beyond the 100-card page and candidate limits.
+Check the complete SQL pool separately from its deterministic daily subset.
+The importer test uses synthetic local receipts and the protected fixture.
+After an approved ratings refresh, restart paging at offset zero and compare
+the API first. The homepage fetch requests 300-second revalidation, so a
+rendered rail can lag behind discovery and detail.
 
 Formatter test ownership, public-field consistency rules, and diagnostic commands
 remain documented in [Decision Insight Formatter v2](decision_insight_formatter_v2.md).

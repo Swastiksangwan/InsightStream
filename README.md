@@ -214,6 +214,13 @@ displayed separately with zero unified-score weight. Ratings are aggregate audie
 scores, not individual reviews. Watch actions currently use a demo user; there is
 no authentication or personalized recommendation system.
 
+Top Rated uses the eligible weighted mean **before rounding**. Ties favor more
+eligible sources, then newer years (unknown last), title in database order and
+ascending content ID. Display-only sources do not break ties. The public badge,
+homepage cutoff and decision summaries still use the rounded integer. The homepage
+Top Rated rail rotates a daily subset of its ranked pool and preserves that order.
+See [ranking verification](docs/backend_testing.md#top-rated-ranking).
+
 ## 5. Backend API Summary
 
 Content:

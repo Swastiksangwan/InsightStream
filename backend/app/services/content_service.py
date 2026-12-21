@@ -148,46 +148,30 @@ LANGUAGE_DISPLAY_NAMES = {
     "fa": "Persian",
 }
 
+# Keep the numeric mean for ordering. Only the rounded score is public or
+# used for eligibility thresholds. Ineligible active rows still count for display.
 CONTENT_RATING_SUMMARY_JOIN = f"""
     LEFT JOIN (
-        SELECT
-            cr.content_id,
-            ROUND(
-                SUM(
-                    CASE
-                        WHEN cr.normalized_score IS NOT NULL
-                         AND COALESCE(rs.weight, 0) > 0
-                         AND cr.vote_count IS NOT NULL
-                         AND cr.vote_count >= {MINIMUM_VOTE_COUNT_FOR_UNIFIED_SCORE}
-                        THEN cr.normalized_score * COALESCE(rs.weight, 0)
-                        ELSE 0
-                    END
-                )
-                / NULLIF(
-                    SUM(
-                        CASE
-                            WHEN cr.normalized_score IS NOT NULL
-                             AND COALESCE(rs.weight, 0) > 0
-                             AND cr.vote_count IS NOT NULL
-                             AND cr.vote_count >= {MINIMUM_VOTE_COUNT_FOR_UNIFIED_SCORE}
-                            THEN COALESCE(rs.weight, 0)
-                            ELSE 0
-                        END
-                    ),
-                    0
-                )
-            )::INTEGER AS unified_score,
-            COUNT(*) AS source_count,
-            COUNT(*) FILTER (
-                WHERE cr.normalized_score IS NOT NULL
-                  AND COALESCE(rs.weight, 0) > 0
-                  AND cr.vote_count IS NOT NULL
-                  AND cr.vote_count >= {MINIMUM_VOTE_COUNT_FOR_UNIFIED_SCORE}
-            ) AS scoring_source_count
-        FROM content_ratings cr
-        JOIN rating_sources rs ON rs.id = cr.rating_source_id
-        WHERE rs.is_active = TRUE
-        GROUP BY cr.content_id
+        SELECT scores.*, ROUND(scores.exact_score)::INTEGER AS unified_score
+        FROM (
+            SELECT
+                content_id,
+                SUM(normalized_score * eligible_weight)
+                    / NULLIF(SUM(eligible_weight), 0) AS exact_score,
+                COUNT(*) AS source_count,
+                COUNT(eligible_weight) AS scoring_source_count
+            FROM (
+                SELECT cr.content_id, cr.normalized_score,
+                    CASE WHEN cr.normalized_score IS NOT NULL
+                          AND rs.weight > 0
+                          AND cr.vote_count >= {MINIMUM_VOTE_COUNT_FOR_UNIFIED_SCORE}
+                         THEN rs.weight END AS eligible_weight
+                FROM content_ratings cr
+                JOIN rating_sources rs ON rs.id = cr.rating_source_id
+                WHERE rs.is_active = TRUE
+            ) active_ratings
+            GROUP BY content_id
+        ) scores
     ) rating_summary ON rating_summary.content_id = c.id
 """
 
@@ -197,7 +181,18 @@ CONTENT_SCORE_SELECT_FIELDS = """
     rating_summary.scoring_source_count
 """
 
+# A missing aggregate and an aggregate with no eligible sources tie at zero.
 TOP_RATED_ORDER_BY = """
+    ORDER BY
+        rating_summary.exact_score DESC NULLS LAST,
+        COALESCE(rating_summary.scoring_source_count, 0) DESC,
+        c.year DESC NULLS LAST,
+        c.title ASC,
+        c.id ASC
+"""
+
+# Weekly and platform pools retain their existing rounded-score ordering.
+HOME_QUALITY_ORDER_BY = """
     ORDER BY
         rating_summary.unified_score DESC NULLS LAST,
         rating_summary.scoring_source_count DESC NULLS LAST,
@@ -970,7 +965,7 @@ def fetch_platform_candidates(
                 {platform_condition}
                 AND rating_summary.unified_score IS NOT NULL
             """,
-            order_by=TOP_RATED_ORDER_BY,
+            order_by=HOME_QUALITY_ORDER_BY,
             limit=pool_limit,
         )
     ).bindparams(bindparam("platform_names", expanding=True))
@@ -1307,7 +1302,7 @@ def get_home_content_service(
     weekly_pool = fetch_home_candidates(
         db,
         where_clause=high_quality_where,
-        order_by=TOP_RATED_ORDER_BY,
+        order_by=HOME_QUALITY_ORDER_BY,
         pool_limit=pool_limit,
         params=high_quality_params,
     )
@@ -1332,13 +1327,15 @@ def get_home_content_service(
         pool_limit=pool_limit,
         params=high_quality_params,
     )
-    top_rated_rows = select_rotated_rows(
-        top_pool,
-        limit,
-        day_seed,
-        "top_rated",
-        preserve_quality_order=True,
-    )
+    # Rotate membership as before, then retain the precise PostgreSQL order
+    # (including title collation) instead of sorting rounded cards in Python.
+    selected_ids = {
+        row["id"]
+        for row in select_rotated_rows(
+            top_pool, limit, day_seed, "top_rated", preserve_quality_order=False
+        )
+    }
+    top_rated_rows = [row for row in top_pool if row["id"] in selected_ids]
 
     recent_rows = fetch_home_candidates(
         db,
@@ -2078,12 +2075,14 @@ def get_discover_content_service(
         params["content_type"] = content_type
 
     # PostgreSQL requires ORDER BY fields to appear in SELECT when using SELECT DISTINCT.
-    # Score fields are included in the public list response for debugging/future UI.
+    # build_content_object omits the two private Top Rated sort keys.
     if sort_by == "top_rated":
         base_from_query += CONTENT_RATING_SUMMARY_JOIN
         select_fields = f"""
             {CONTENT_SELECT_FIELDS},
-            {CONTENT_SCORE_SELECT_FIELDS}
+            {CONTENT_SCORE_SELECT_FIELDS},
+            rating_summary.exact_score,
+            COALESCE(rating_summary.scoring_source_count, 0) AS sort_scoring_count
         """
         order_by = TOP_RATED_ORDER_BY
     else:
@@ -2259,8 +2258,8 @@ def numeric_or_none(value):
     return float(value)
 
 
-def round_unified_score(value):
-    return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+def round_unified_score(value: Decimal):
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def get_empty_ratings_response():
@@ -2306,13 +2305,15 @@ def get_detail_ratings(db: Session, content_id: int):
         return get_empty_ratings_response()
 
     sources = []
-    weighted_total = 0.0
-    weight_total = 0.0
+    weighted_total = Decimal(0)
+    weight_total = Decimal(0)
     scoring_source_count = 0
 
     for row in ratings_rows:
-        normalized_score = numeric_or_none(row["normalized_score"])
-        weight = numeric_or_none(row["weight"]) or 0
+        # PostgreSQL NUMERIC arrives as Decimal. Convert only the public
+        # source fields to float, after calculating each contribution.
+        normalized_score = row["normalized_score"]
+        weight = row["weight"] or Decimal(0)
         vote_count = row["vote_count"]
         has_unified_score_confidence = (
             vote_count is not None
@@ -2337,7 +2338,7 @@ def get_detail_ratings(db: Session, content_id: int):
                 "source_category": row["source_category"],
                 "raw_score": numeric_or_none(row["raw_score"]),
                 "raw_score_scale": numeric_or_none(row["raw_score_scale"]),
-                "normalized_score": normalized_score,
+                "normalized_score": numeric_or_none(normalized_score),
                 "vote_count": vote_count,
                 "rating_count_label": row["rating_count_label"],
                 "rating_url": row["rating_url"],
