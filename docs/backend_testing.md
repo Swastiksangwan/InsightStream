@@ -27,6 +27,24 @@ attempts fail the replay tests. Keep migration lifecycle tests separate.
 See [isolated offline replay](data_ingestion_pipeline.md#isolated-offline-replay)
 for the separate development review process.
 
+## Batch review rehearsal
+
+Use the protected runner from the repository root. Leave migration gates disabled.
+
+```bash
+python3 backend/scripts/local_database.py check-test
+python3 backend/scripts/run_tests.py backend/tests/test_refresh_batch_review.py backend/tests/test_isolated_refresh_replay.py backend/tests/test_content_refresh_orchestration.py backend/tests/test_refresh_source_freshness.py backend/tests/test_series_refresh_planner.py -q -rs
+python3 backend/scripts/run_tests.py -q -rs
+```
+
+The batch module blocks HTTP and DNS during tests. It exercises 195 synthetic
+planning candidates and a 32-title collection with fake transport, protected
+PostgreSQL fixtures and two independent offline reviews. Recovery tests
+simulate lost reservations, interrupted writes, damaged failure receipts,
+lock contention and a spent rejection followed by six reviewable groups.
+They compare both summaries and indexes byte for byte. No provider token or
+development evidence is needed. See [batch planning and review](data_ingestion_pipeline.md#batch-planning-and-review).
+
 ## Safety boundary
 
 Routine tests use **`insightstream_test`** (or the explicitly authorized new

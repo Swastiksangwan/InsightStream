@@ -380,6 +380,13 @@ Run scripts from the repository root.
   provider calls or shared cache access. See the [offline replay workflow](docs/data_ingestion_pipeline.md#isolated-offline-replay)
   for capture layout, review, guarded application and recovery limits.
 
+`analytics/scripts/refresh/refresh_batch_review.py`
+
+- Plans automatic series and video work offline, grouped by scope in sets of
+  up to five. Only explicit, budgeted collection can contact TMDb. Private
+  captures support [wave review and recovery](docs/data_ingestion_pipeline.md#batch-planning-and-review).
+  There is no batch apply command.
+
 `analytics/scripts/refresh/refresh_availability.py`
 
 - `assess` reads regional freshness and historical offer counts without HTTP or

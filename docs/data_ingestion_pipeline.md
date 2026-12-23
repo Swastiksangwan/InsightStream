@@ -476,6 +476,104 @@ operation needs a separate scope and review of its actual combined effects.
 
 ## 8. Series Refresh Workflow
 
+### Batch planning and review
+
+Run from the repository root in the project environment. The default command
+checks development in a read-only repeatable-read transaction, rolls back,
+and creates a new private plan. The five holds below protect the 2F.2C pilot
+if any of those titles becomes due. Holds never force a title into the plan.
+
+```bash
+umask 077
+work=$(mktemp -d "$HOME/Library/Application Support/InsightStream/batch-XXXXXXXX")
+root="$work/plan"
+module=analytics.scripts.refresh.refresh_batch_review
+python3 -B -m "$module" --root "$root" --hold-id 84 --hold-id 167 --hold-id 193 --hold-id 203 --hold-id 3962
+```
+
+Inspect `plan.json` before authorizing anything. Check identities, decisions,
+language changes, blocked work, groups and logical request counts. Groups
+default to five titles (use `--group-size` from 1 to 5 at planning time).
+The wave names are `combined` for series plus videos and `videos` for video
+only. Historical sidecars provide signed request parameters for language
+comparison. They never supply a new success date.
+
+Only after separate collection approval, set `pin` to the printed canonical
+plan digest, `wave` to the approved wave and `budget` to its exact positive
+logical count. Supply `TMDB_READ_ACCESS_TOKEN` privately in the environment.
+Only the first command below makes network requests. Both revalidate the
+plan against the database and local implementation.
+
+```bash
+python3 -B -m "$module" collect --root "$root" --wave "${wave:?}" --plan-sha256 "${pin:?}" --budget "${budget:?}" --live
+python3 -B -m "$module" review --root "$root" --wave "${wave:?}" --plan-sha256 "${pin:?}" --output "$work/review-$wave-01"
+```
+
+Planning, collection and preview require **zero backups**. One details
+request per title includes videos in English, the original language and
+null. Three transport retries at most are allowed within a logical request.
+Redirects are disabled. Keep the entire original private root intact.
+
+#### Interrupted or rejected collection
+
+The CLI holds an exclusive lock on `plan.json` and writes a reservation
+before transport. The two synchronized logs, `$root/$wave.started` and
+`$root/$wave/requests.log`, bind the plan digest, wave and ordered targets.
+Each completed slot links to the seal of its exact evidence. HTTP 200 bodies
+are retained even when rejected. Other HTTP errors retain status and body
+hash only. Transport failures have no response body. Never log credentials.
+
+The first failure or rejected response stops collection (exit 2). Inspect
+the private evidence and run an offline review, even on an incomplete wave.
+If the authorization remains valid, explicitly resume only that original
+wave with the **same** total budget. This command may contact TMDb.
+
+```bash
+python3 -B -m "$module" collect --root "$root" --wave "${wave:?}" --plan-sha256 "${pin:?}" --budget "${budget:?}" --live --resume
+```
+
+Resume verifies every prior slot before sending anything. A complete success
+is reused. A validated provider failure, exhausted retry chain or rejected
+response stays spent. For example, a wrong identity or missing videos blocks
+its entire group. Only untouched titles can be requested. Exit 1 indicates
+prior failed slots on completed resume or blocked groups on review. Exit 0
+does not authorize application. A new failure stops the resumed run again.
+
+If the lock is busy, wait for its owner. If any slot is uncertain, a journal
+copy is missing or damaged, or the plan or eligibility has changed, stop and
+investigate. Never recreate missing records, remove a claim or retry from a
+copied plan. A crash before the terminal seal reaches both logs consumes the
+slot even if no request reached TMDb. The logs detect accidental loss, not
+coordinated rewriting or loss of all independent records. No global ledger
+exists across roots. Loss of the root or a rollback to an earlier copy needs
+independent accounting and fresh authorization before any further requests.
+
+Review can run on partial evidence. Use a new output directory each time.
+Read `summary.md` alongside `index.json` and each group's detailed JSON.
+Incomplete or blocked groups have no approval in the index. Check primary
+changes, removals, empty snapshots, clearings, regressions, languages and
+calendar differences. Reviewable does not mean approved. Bind any subsequent
+decision to the exact plan, wave, index digest and ordered group IDs with
+their manifest and replay review digests. Never authorize a subset of a group.
+
+#### Future batch transactions (2F.3B design only)
+
+2F.3A has no batch apply. Groups of up to five organize collection, recovery
+and review. They do not set a backup schedule or a transaction size. The
+standalone replay below retains its own five-title limit and backup checks.
+Never loop five-title applications to process a wave.
+
+For the first 32 titles, evaluate all seven approved groups in **one bounded
+PostgreSQL transaction** with one fresh restore-verified backup before it
+begins. Bind approval to the exact reviewed scope and digests. Revalidate
+the backup and every group under lock, verify writes before commit and roll
+back the whole transaction if any group fails. Measure transaction and lock
+duration and demonstrate rollback on protected fixtures before approving a
+size. Size larger transactions independently from collection groups using
+those results. Each separately committed transaction needs a matching
+pre-transaction backup. Never reuse a stale backup across commits or bypass
+validation. Pause application if a safe size cannot be established.
+
 ### Isolated offline replay
 
 Use this when a reviewed capture lives outside the shared caches. The ordinary
