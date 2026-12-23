@@ -374,6 +374,12 @@ Run scripts from the repository root.
 - Requires managed migration 016; normal cache reuse is bounded to verified source
   collection age under one hour. `--refresh` and `--offline` are mutually exclusive.
 
+`analytics/scripts/refresh/replay_content_refresh.py`
+
+- Previews a pinned private capture for one to five explicit titles without
+  provider calls or shared cache access. See the [offline replay workflow](docs/data_ingestion_pipeline.md#isolated-offline-replay)
+  for capture layout, review, guarded application and recovery limits.
+
 `analytics/scripts/refresh/refresh_availability.py`
 
 - `assess` reads regional freshness and historical offer counts without HTTP or

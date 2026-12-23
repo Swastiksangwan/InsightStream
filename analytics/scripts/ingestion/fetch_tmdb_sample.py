@@ -830,14 +830,14 @@ def is_date_string(value: Any) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value))
 
 
-def is_non_future_date_string(value: Any) -> bool:
+def is_non_future_date_string(value: Any, as_of: date | None = None) -> bool:
     if not is_date_string(value):
         return False
     try:
         parsed = datetime.strptime(value, "%Y-%m-%d").date()
     except ValueError:
         return False
-    return parsed <= date.today()
+    return parsed <= (as_of or date.today())
 
 
 def parse_date_string(value: Any) -> date | None:
@@ -849,20 +849,20 @@ def parse_date_string(value: Any) -> date | None:
         return None
 
 
-def latest_tv_activity_date(details: dict[str, Any]) -> str | None:
+def latest_tv_activity_date(details: dict[str, Any], as_of: date | None = None) -> str | None:
     last_episode = details.get("last_episode_to_air")
     if (
         isinstance(last_episode, dict)
-        and is_non_future_date_string(last_episode.get("air_date"))
+        and is_non_future_date_string(last_episode.get("air_date"), as_of)
     ):
         return last_episode.get("air_date")
 
     last_air_date = details.get("last_air_date")
-    if is_non_future_date_string(last_air_date):
+    if is_non_future_date_string(last_air_date, as_of):
         return last_air_date
 
     first_air_date = details.get("first_air_date")
-    if is_non_future_date_string(first_air_date):
+    if is_non_future_date_string(first_air_date, as_of):
         return first_air_date
 
     return None
@@ -896,6 +896,7 @@ def nested_air_date(details: dict[str, Any], field_name: str) -> str | None:
 def build_season_summary(
     details: dict[str, Any],
     notes: list[str],
+    as_of: date | None = None,
 ) -> dict[str, Any]:
     seasons = details.get("seasons")
     if not isinstance(seasons, list):
@@ -917,7 +918,7 @@ def build_season_summary(
         and isinstance(season.get("season_number"), int)
         and season.get("season_number") > 0
     ]
-    today = date.today()
+    today = as_of or date.today()
     released: list[dict[str, Any]] = []
     announced: list[dict[str, Any]] = []
 
@@ -967,9 +968,10 @@ def build_season_summary(
 def build_series_metadata(
     details: dict[str, Any],
     notes: list[str],
+    as_of: date | None = None,
 ) -> dict[str, Any]:
     series_status = details.get("status")
-    season_summary = build_season_summary(details, notes)
+    season_summary = build_season_summary(details, notes, as_of)
     metadata = {
         "number_of_seasons": details.get("number_of_seasons"),
         "number_of_episodes": details.get("number_of_episodes"),

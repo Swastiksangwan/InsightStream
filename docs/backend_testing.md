@@ -5,6 +5,28 @@ The ordinary protected runner resets disposable test data. Use fresh sandbox
 fixtures to leave both databases untouched. Pending migrations still block
 ordinary database tests before reset.
 
+## Isolated refresh replay
+
+Run from the repository root in the project environment. Only synthetic
+captures and the protected runner's disposable fixtures belong in these tests.
+Never point a fixture at development or copy private provider payloads into it.
+
+```bash
+python3 backend/scripts/local_database.py check-test
+python3 backend/scripts/run_tests.py backend/tests/test_isolated_refresh_replay.py backend/tests/test_content_refresh_orchestration.py backend/tests/test_refresh_source_freshness.py backend/tests/test_series_refresh_planner.py -v -rs
+python3 backend/scripts/run_tests.py -q -rs
+```
+
+The replay tests exercise the actual connection-level importers, including
+an injected failure after a first title write, equality after rollback,
+state-only refresh, empty cleanup and a second preview after commit.
+Synthetic captures have distinct fractional attempt, response and collection
+times. Tests reject unverified video history and inject incorrect timestamps
+after writes to check that the whole batch rolls back before commit. Network
+attempts fail the replay tests. Keep migration lifecycle tests separate.
+See [isolated offline replay](data_ingestion_pipeline.md#isolated-offline-replay)
+for the separate development review process.
+
 ## Safety boundary
 
 Routine tests use **`insightstream_test`** (or the explicitly authorized new
