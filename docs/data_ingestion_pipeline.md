@@ -476,6 +476,114 @@ operation needs a separate scope and review of its actual combined effects.
 
 ## 8. Series Refresh Workflow
 
+### Isolated offline replay
+
+Use this when a reviewed capture lives outside the shared caches. The ordinary
+`run_content_refresh` command still filters a loaded or database-built plan.
+Its executor resolves details under the standard raw directory and writes
+inspection files under the processed tree. Its metadata importer owns a transaction
+per preview, the video importer opens one per item, and attempts can be recorded
+separately. Even ordinary `--offline` is a different workflow.
+
+The dedicated command accepts one to five existing IDs. Repeat `--target` once
+per ID. The only domain strings are `videos`, `series_metadata`, and
+`series_metadata,videos` in that order. Movies support only videos. The set
+must equal the pinned plan. Supply the manifest hash independently of the files.
+From the repository root with the existing virtual environment active, set
+`SOURCE` to a private absolute capture directory and `PIN` to the reviewed
+SHA-256 of its SHA256SUMS. Replace the example targets with the **entire** plan.
+
+```bash
+umask 077
+OUT=$(mktemp -d "$HOME/Library/Application Support/InsightStream/replay-XXXXXXXX")
+replay=(python3 -B -m analytics.scripts.refresh.replay_content_refresh
+  --database insightstream_db --source "${SOURCE:?}" --manifest SHA256SUMS
+  --manifest-sha256 "${PIN:?}" --target 203:series_metadata,videos --target 167:videos)
+"${replay[@]}" --output "$OUT/review.json"
+"${replay[@]}" --output "$OUT/repeat.json"
+cmp "$OUT/review.json" "$OUT/repeat.json"
+```
+
+Preview uses read-only repeatable read and rolls back. It never collects,
+needs no provider token and creates a new file exclusively. Compare the
+`review` objects if the execution day changed. Independently check the printed
+SHA-256 over `review` with `scripts.database_snapshot.digest`. The digest binds
+the database, pinned inputs, relevant module hashes, ID/domain lists, original
+attempt and collection times, prior rows, primary selections, language coverage,
+content and bookkeeping plans. Paths, runtime timestamps and the report's
+execution day are excluded. Regenerate on any code or input change. Inspect
+clearings, regressions, deletions, first selections and changes in coverage.
+Historical and current decisions use Asia/Kolkata. Calendar drift blocks apply.
+Aged captures are permitted with verified order. Never substitute import time.
+A title or release-date disagreement, unmanaged primary, unsupported provider,
+ambiguous identity or incomplete snapshot requires investigation.
+If managed videos or a primary already exist, replay requires a verified
+`content_video_fetch_state.last_fetched_at`. Missing state or a failure-only
+row without that time blocks the entire batch, even for a matching capture.
+Investigate the original successful receipt before retrying. Never substitute
+file, row or replay time. First imports and newer captures after a verified
+empty collection remain supported.
+
+#### Future capture layout
+
+From a trusted collector call
+`analytics.scripts.refresh.isolated_evidence.package_captures(destination, captures)`.
+Use an unused absolute Path under an existing private directory, with umask 077.
+Each tuple contains the plan item, previous video languages, request log bytes,
+original HTTP JSON bytes, formatted cache bytes and receipt sidecar bytes.
+Keep the returned manifest checksum independently. A failed directory is evidence
+only. Start again in a new one. Never execute helpers in an evidence directory.
+
+- The item needs integer content_id, string tmdb_id, title, content_type,
+  original_language and refresh_scopes. The helper emits plan.json with targets,
+  path, params, prior_languages and item, plus SHA256SUMS. It writes
+  `ID/request.json`, `ID/http-body.json`, `ID/{tv|movie}_TMDB_details.json`
+  and the adjacent `.meta.json`. A pinned target can instead map its `files`
+  keys request, body, cache and receipt to distinct relative paths.
+- The successful request log records content_id, path, params, outcome
+  `fetched`, receipt and attempts. The last attempt needs aware time and end,
+  status 200, signature and original_sha256. The matching TMDb receipt contains
+  source, fetched_at, request_path, request_parameters, request_signature,
+  response_status and response_sha256 over the formatted bytes. Retain both
+  originals. Use the production en-US details request with appended videos
+  and English, original language and null. Never include headers or credentials.
+- Manifest hashes protect consumed files. Reports elsewhere in an archive are
+  never change instructions. Verify any enclosing archive separately. This
+  adapter requires existing lifecycle rows for series metadata. It does not
+  infer missing domains or accept partial cleanup.
+
+#### Later application only after explicit independent approval
+
+During a quiet window create and restore-verify a fresh backup using the
+[database guide](backend_database_setup.md). Use its private manifest path.
+Set `APPROVED` from an independent decision on this exact review, never from
+the evidence manifest or by automatically reading the preview. Reuse the
+same shell array and private review directory.
+
+```bash
+python3 backend/scripts/local_database.py backup
+# Stop for verification and approval before the following command.
+"${replay[@]}" --apply --confirm-database insightstream_db \
+  --approval-sha256 "${APPROVED:?}" --backup-manifest "${BACKUP_MANIFEST:?}" \
+  --review "$OUT/review.json"
+# Run separately after confirmed commit. Expect review.pending_domains == 0.
+"${replay[@]}" --output "$OUT/convergence.json"
+```
+
+Apply uses a single read-committed PostgreSQL transaction. Share row exclusive
+locks briefly block writers to the seven relevant tables, including inserts.
+The backup must be restore-verified within 24 hours and match the database.
+The command revalidates the schema, evidence, current rows and digest under
+lock. Only connection-level importer functions write. Before commit, replay
+requires zero pending domains and verifies the recorded attempt, source times,
+status, failure reset and domain-specific provenance for each write. Server
+transaction time supplies application times. State-only series keep their
+previous change timestamps, including nulls. A failed check or an
+exception before commit rolls back the batch. Sequence allocation can leave
+gaps. Never automatically retry or restore after uncertain commit status.
+Inspect with a fresh read-only preview. After a confirmed commit, reversal
+requires a separately reviewed recovery decision.
+
 ### Shared content refresh orchestration
 
 **Current prerequisite:** migration 016 is applied to both existing databases,

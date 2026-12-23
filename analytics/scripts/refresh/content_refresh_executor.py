@@ -125,6 +125,8 @@ def _sample_for_item(item: dict[str, Any]) -> SampleTitle:
 def build_series_preview_item(
     plan_item: dict[str, Any],
     details: dict[str, Any],
+    *,
+    as_of: date | None = None,
 ) -> dict[str, Any]:
     notes: list[str] = []
     episode_run_time = details.get("episode_run_time")
@@ -141,12 +143,12 @@ def build_series_preview_item(
         "original_title": details.get("original_name"),
         "original_language": details.get("original_language"),
         "release_date": first_air_date,
-        "latest_activity_date": latest_tv_activity_date(details),
+        "latest_activity_date": latest_tv_activity_date(details, as_of),
         "year": int(first_air_date[:4]) if isinstance(first_air_date, str) and len(first_air_date) >= 4 else None,
         "runtime": runtime,
         "status": details.get("status"),
         "genres": [],
-        "series_metadata": build_series_metadata(details, notes),
+        "series_metadata": build_series_metadata(details, notes, as_of),
         "mapping_notes": notes,
     }
 
