@@ -455,6 +455,7 @@ def fetch_tmdb_json(
     jitter_fn: Callable[[float, float], float] = random.uniform,
     *,
     response_decoder: Callable[[Any], Any] | None = None,
+    request_get: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     if requests is None:
         raise TmdbFetchError(
@@ -471,7 +472,7 @@ def fetch_tmdb_json(
     response = None
     for attempt in range(policy.max_retries + 1):
         try:
-            response = requests.get(
+            response = (request_get or requests.get)(
                 url,
                 headers=headers,
                 params=params,
