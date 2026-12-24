@@ -155,6 +155,11 @@ def video_plan(conn, source, core):
             and status == ("success" if desired else "empty") and len(desired) == len(raw["results"]),
             "incomplete or lossy video snapshot")
     existing, primary, has_primary = videos.load_existing_state(conn, cid)
+    times = {r.id: (r.created_at, r.updated_at) for r in conn.execute(text(
+        "SELECT id, created_at, updated_at FROM public.content_videos WHERE content_id=:id AND source='tmdb'"
+    ), {"id": cid})}
+    for video in existing:
+        video["created_at"], video["updated_at"] = times[video["id"]]
     require(not has_primary or primary in {videos.video_identity(r) for r in existing}, "unmanaged primary")
     require(all((r["language_code"] or "null") in source.languages for r in existing),
             "stored language outside snapshot")
@@ -196,9 +201,15 @@ def video_plan(conn, source, core):
 
 
 def prepare(conn, args):
-    today = datetime.now(CALENDAR).date()
+    return prepare_sources(conn, args, evidence.load(args))
+
+
+def prepare_sources(conn, args, sources, *, as_of=None):
+    """Reuse one already validated five-title capture set for planning and readback."""
+    require(1 <= len(sources) <= 5, "expected one to five explicit targets")
+    today = as_of or datetime.now(CALENDAR).date()
     targets, writes = [], []
-    for source in evidence.load(args):
+    for source in sources:
         item = source.item
         cid = item["content_id"]
         core = row(conn, """SELECT c.*, e.external_id, e.source_name FROM public.content c JOIN public.external_ids e
@@ -265,6 +276,8 @@ def verify_bookkeeping(approved, actual, applied_at):
                     change_source_at=proof["collected"] if changed else prior.get("change_source_at"),
                 )
             for field, value in expected.items():
+                if isinstance(state.get(field), datetime) and isinstance(value, str):
+                    value = datetime.fromisoformat(value)
                 require(field in state and state[field] == value,
                         f"Content {cid} {domain} bookkeeping mismatch in {field}")
 

@@ -556,23 +556,126 @@ calendar differences. Reviewable does not mean approved. Bind any subsequent
 decision to the exact plan, wave, index digest and ordered group IDs with
 their manifest and replay review digests. Never authorize a subset of a group.
 
-#### Future batch transactions (2F.3B design only)
+#### Atomic combined wave
 
-2F.3A has no batch apply. Groups of up to five organize collection, recovery
-and review. They do not set a backup schedule or a transaction size. The
-standalone replay below retains its own five-title limit and backup checks.
-Never loop five-title applications to process a wave.
+Use the same intact root, the separately approved plan digest and the
+combined review directory from above. The plan digest alone never authorizes
+application. Review each change, including state-only refreshes, against
+the sealed inputs. `planner_selected` records planner selection.
+`application_eligible` is false throughout a blocked wave, including waiting
+targets. A reviewable group cannot authorize a write. Only a complete
+combined wave with `ready_for_approval` true can be considered.
 
-For the first 32 titles, evaluate all seven approved groups in **one bounded
-PostgreSQL transaction** with one fresh restore-verified backup before it
-begins. Bind approval to the exact reviewed scope and digests. Revalidate
-the backup and every group under lock, verify writes before commit and roll
-back the whole transaction if any group fails. Measure transaction and lock
-duration and demonstrate rollback on protected fixtures before approving a
-size. Size larger transactions independently from collection groups using
-those results. Each separately committed transaction needs a matching
-pre-transaction backup. Never reuse a stale backup across commits or bypass
-validation. Pause application if a safe size cannot be established.
+The independent approval value is the canonical digest of the complete
+`index.json` printed by review. It covers the database, plan and implementation,
+ordered groups, membership, manifests, per-group reviews, prior state and
+proposed effects. Cross-check the rendered summary. Never substitute a
+file checksum, synthetic digest, previous approval or group digest.
+The five pilot holds are required on development. The limit is 32 series
+and 64 pending domains. No titles can be dropped to fit the limit.
+Video-only groups are excluded. Standalone replay still accepts at most
+five titles and retains its own backup gate.
+
+**Future operator procedure, only after independent review and explicit
+authorization.** Run from the repository root with the project environment
+active. Planning, collection and review require no backups. Use a quiet
+window with other writers stopped. Supply the original private paths and
+independently approved digests. Do not regenerate captures or use an
+extracted review ZIP as a journal.
+
+```bash
+umask 077
+root="${ORIGINAL_PLAN_ROOT:?}"
+review="${COMBINED_REVIEW_DIRECTORY:?}"
+wave_cmd=(python3 -B -m analytics.scripts.refresh.apply_refresh_wave
+  --database insightstream_db --root "$root" --review "$review"
+  --plan-sha256 "${APPROVED_PLAN_SHA256:?}" --approval-sha256 "${APPROVED_WAVE_SHA256:?}")
+```
+
+After separate write approval, take **one** fresh backup for the transaction.
+Wait for successful restore verification. Record its manifest path privately.
+
+```bash
+python3 backend/scripts/local_database.py backup
+```
+
+Set `BACKUP_MANIFEST` to the absolute manifest path returned above. Only the
+following invocation applies the wave. Keep stderr and stdout in a new
+private directory outside Git, even if the process loses its connection.
+Do not run this command in a loop.
+
+```bash
+run=$(mktemp -d "${work:?}/apply.XXXXXXXX") &&
+  "${wave_cmd[@]}" --apply --confirm-database insightstream_db --backup-manifest "${BACKUP_MANIFEST:?}" \
+    > "$run/result.json" 2> "$run/boundary.txt"
+```
+
+Inspect the exit status and both files. Reserve a writer-free window from
+backup start through separate verification. Allow time for backup and restore
+verification plus at least a minute for the transaction and additional time
+for readback and investigation. Three protected 32-title runs per workload
+held the complete locks for at most 0.432 seconds, with simulated archives.
+Real archive hashing, contention and data volume can extend this time.
+
+The transaction uses the migration advisory lock and locks public tables
+in name order, then the history table, against competing writes. Ordinary
+reads remain possible. Lock acquisition has a three-second lock timeout,
+statements have a 20-second timeout and the transaction has a 60-second
+timeout. On the same connection it verifies the managed schema and backup
+(restore evidence, age within 24 hours, target, archive, data, schema,
+sequences and ledger), then revalidates eligibility and every group before
+the first write. The same validated captures drive pre-commit verification.
+Any failed check before commit rolls back all groups. Group size does not
+set transaction size. Never reuse a stale backup across transactions.
+
+Under these locks, the backup comparison hashes every row. Its ordered scan
+also hashes the rows outside approved changes in the six refresh tables.
+Core, metadata and primary rows are excluded only for reviewed changes.
+Series state uses content ID, video state also requires TMDb, and changed
+TMDb videos require the exact site and video key. All other providers stay
+protected. Before writing, stderr records a preservation digest bound to
+the approval, database, those protected rows, all 24 other tables, schema,
+ledger and all sequences except `content_videos_id_seq`. After exact
+target readback across all groups the transaction recomputes this digest
+once. A mismatch aborts the entire transaction. This checks final values,
+not intermediate updates that were undone within the transaction.
+
+**Post-commit or uncertain outcome** — stop writes. Run this separate
+read-only check using the original evidence and approval, without apply
+flags or a backup. It rolls back its repeatable-read inspection.
+
+```bash
+check=$(mktemp "${run:?}/verification.XXXXXXXX") &&
+  "${wave_cmd[@]}" > "$check" &&
+  python3 -B - "$run/boundary.txt" "$check" <<'PY'
+import json, re, sys
+from pathlib import Path
+
+before = re.findall(r"^Pre-write preservation SHA-256 ([a-f0-9]{64})$",
+                    Path(sys.argv[1]).read_text(), re.MULTILINE)
+post = json.loads(Path(sys.argv[2]).read_text())
+if post["status"] != "verified" or post["pending"] != 0 or before != [post["preservation_sha256"]]:
+    raise SystemExit("Stop. Preservation or convergence unconfirmed.")
+print(post)
+PY
+```
+
+Require `verified`, the expected title count and zero pending domains.
+Verification uses the persisted transaction instant in Asia/Kolkata and
+checks approved fields, preserved values, primary selections and bookkeeping.
+It does not require refreshed titles still to be due. The read-only command
+alone reports the **current** preservation digest. The comparison above
+requires exactly one pre-write digest from that attempt. Compare the
+application time and hash to `result.json` too if a commit result exists.
+A later unrelated write can change the digest. Missing pre-write evidence
+leaves preservation unproven by the approval alone. Retain the original
+verified backup and verification database for investigation. If any check fails,
+keep the evidence and inspect stored rows and fingerprints read-only.
+Failure alone cannot prove rollback. Do not retry or restore automatically.
+PostgreSQL sequence increments can survive rollback. Do not reset sequences.
+Reconcile any gaps and obtain fresh matching backup evidence and renewed
+approval before another transaction. Pause if scope or lock duration exceeds
+the reviewed bounds. Never fall back to five-title commits.
 
 ### Isolated offline replay
 

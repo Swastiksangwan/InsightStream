@@ -400,6 +400,8 @@ def test_rejected_cli_recovery(synthetic_wave, tmp_path, monkeypatch):
     assert [g["status"] for g in groups] == ["blocked"] + ["reviewable"] * 6
     assert "review_sha256" not in groups[0] and not (tmp_path / "first/combined-001.json").exists()
     assert [e["status"] for e in groups[0]["targets"]] == ["blocked"] + ["waiting"] * 4
+    assert all(e["planner_selected"] and not e["application_eligible"]
+               for g in groups for e in g["targets"])
     assert all(g["review_sha256"] for g in groups[1:])
     summary = (tmp_path / "first/summary.md").read_text()
     assert "spent: incomplete videos body" in summary and "No group approval" in summary

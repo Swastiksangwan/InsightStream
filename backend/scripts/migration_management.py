@@ -304,7 +304,7 @@ def inspect(connection, target, root=ROOT):
             "known_baseline_differences": baseline["differences"]}
 
 
-def verify_development_backup(path):
+def verified_backup_snapshot(path, target):
     """Require a recent, unchanged, successfully restored private backup."""
     if path is None:
         raise MigrationError("Development writes require --backup-manifest from a recent verified backup.")
@@ -317,18 +317,32 @@ def verify_development_backup(path):
     if (not 0 <= age <= 86400 or not manifest.get("verified")
             or not manifest.get("archive_readable") or not all(manifest.get("comparisons", {}).values())):
         raise MigrationError("Backup must be successfully restore-verified within the last 24 hours.")
-    if manifest.get("source_database") != "insightstream_db" or sha256(manifest["backup_path"]) != manifest["sha256"]:
+    if manifest.get("source_database") != target or sha256(manifest["backup_path"]) != manifest["sha256"]:
         raise MigrationError("Development backup identity/checksum mismatch.")
+    if not re.fullmatch(r"insightstream_verify_\d{8}_\d{6}_[a-f0-9]{6}", manifest["verification_database"]):
+        raise MigrationError("Unexpected restore verification target.")
     verification = json.loads((path.parent / (manifest["verification_database"] + ".json")).read_text())
-    if not verification.get("verified") or not all(compare_snapshots(manifest["source_snapshot"], verification["restored_snapshot"]).values()):
+    source = manifest["source_snapshot"]
+    restored = verification["restored_snapshot"]
+    comparisons = compare_snapshots(source, restored)
+    if (source["database"] != target or manifest["verified"] is not True or manifest["archive_readable"] is not True
+            or verification.get("verified") is not True or not all(comparisons.values())
+            or manifest["comparisons"] != comparisons or verification.get("comparisons") != comparisons
+            or restored["database"] != manifest["verification_database"]
+            or verification.get("verification_database") != manifest["verification_database"]):
         raise MigrationError("Saved restoration verification does not match the backup snapshot.")
+    return source
+
+
+def verify_development_backup(path):
+    source = verified_backup_snapshot(path, "insightstream_db")
     connection = connect(target_url("insightstream_db"))
     try:
         current = snapshot(connection)
     finally:
         connection.rollback()
         connection.close()
-    if not all(compare_snapshots(manifest["source_snapshot"], current).values()):
+    if not all(compare_snapshots(source, current).values()):
         raise MigrationError("Development changed since the verified backup; take a new backup.")
 
 

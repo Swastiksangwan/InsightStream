@@ -45,6 +45,32 @@ lock contention and a spent rejection followed by six reviewable groups.
 They compare both summaries and indexes byte for byte. No provider token or
 development evidence is needed. See [batch planning and review](data_ingestion_pipeline.md#batch-planning-and-review).
 
+## Atomic combined wave
+
+Run in the same protected environment, with migration gates disabled.
+
+```bash
+python3 backend/scripts/local_database.py check-test
+python3 backend/scripts/run_tests.py backend/tests/test_atomic_refresh_wave.py backend/tests/test_refresh_batch_review.py backend/tests/test_isolated_refresh_replay.py backend/tests/test_content_refresh_orchestration.py backend/tests/test_refresh_source_freshness.py backend/tests/test_series_refresh_planner.py backend/tests/test_migration_management.py -v -rs -s --tb=short
+python3 backend/scripts/run_tests.py -q -rs
+```
+
+`test_atomic_refresh_wave.py` makes real commits on the protected fixture
+database. The runner resets fixtures after each case. No outer rollback
+or savepoint hides a successful commit. Only archive bytes and restore
+records are simulated. The backup checks use real fixture fingerprints.
+Tests record three runs each for five and 32 retries and 32 mixed-history
+series with 200 titles and 3,507 videos. Mixed fixtures start with two
+successes and 30 absent states, including a clearing and state-only results.
+One eligible video-only title remains outside the transaction. Tests inject
+late unexpected changes to reviewed and background records, other providers
+and an unrelated table. Separate read-only transactions check rollback
+fingerprints and convergence. The `ATOMIC` lines report client timings in seconds. Lock wait
+includes acquiring the advisory lock and enumerating and locking all tables.
+Lock hold measures from acquiring the complete set through commit return.
+Query counts are DBAPI cursor executions, excluding connection setup and
+post-commit checks. Synthetic approval digests must never be used on development.
+
 ## Safety boundary
 
 Routine tests use **`insightstream_test`** (or the explicitly authorized new

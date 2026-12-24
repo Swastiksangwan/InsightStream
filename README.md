@@ -385,7 +385,13 @@ Run scripts from the repository root.
 - Plans automatic series and video work offline, grouped by scope in sets of
   up to five. Only explicit, budgeted collection can contact TMDb. Private
   captures support [wave review and recovery](docs/data_ingestion_pipeline.md#batch-planning-and-review).
-  There is no batch apply command.
+
+`analytics/scripts/refresh/apply_refresh_wave.py`
+
+- Verifies an approved combined wave offline. The separately authorized
+  [atomic application](docs/data_ingestion_pipeline.md#atomic-combined-wave)
+  supports up to 32 series in one transaction with one matching verified
+  backup. Video-only waves remain outside this path.
 
 `analytics/scripts/refresh/refresh_availability.py`
 
