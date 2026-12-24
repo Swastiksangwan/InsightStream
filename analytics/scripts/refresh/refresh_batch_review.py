@@ -20,6 +20,8 @@ from analytics.scripts.refresh import replay_content_refresh as replay
 from analytics.scripts.refresh.isolated_evidence import Refused, require, tm
 
 digest = replay.digest
+MAX_COMBINED = 32
+PILOTS = {84, 167, 193, 203, 3962}
 
 
 def encode(data):
@@ -283,12 +285,17 @@ def describe(target):
     if target["scope_changed"]:
         flags.append("language change")
     if series:
+        if series.get("pending") and not any(series["changes"].values()):
+            flags.append("series state only")
         for key in ("clearings", "regressions", "calendar_drift"):
             if series[key]:
                 flags.append(key)
     counts = Counter()
     if video:
         counts.update(r["action"] for r in video["rows"])
+        if video.get("pending") and not (counts["added"] or counts["removed"] or counts["updated"]
+                                         or video["primary_action"] != "unchanged"):
+            flags.append("video state only")
         if video["primary_action"] != "unchanged":
             flags.append("primary " + video["primary_action"])
         if counts["removed"]:
@@ -311,20 +318,37 @@ def prepare(conn, directory, targets, captures):
     return pin, result
 
 
+def wave_ready(plan, wave, database):
+    groups = plan["waves"][wave]
+    items = [t["item"] for g in groups for t in g["targets"]]
+    ids = {i["content_id"] for i in items}
+    return (wave == "combined" and 0 < len(ids) == len(items) <= MAX_COMBINED
+            and len(ids) == plan["logical_requests"][wave]
+            and all(1 <= len(g["targets"]) <= 5 for g in groups)
+            and all(i["content_type"] == "series" and i["refresh_scopes"] == ["series_metadata", "videos"]
+                    for i in items)
+            and not ids.intersection(plan["hold"])
+            and (database != replay.DEVELOPMENT or set(plan["hold"]) == PILOTS)
+            and not any("series_metadata" in b["item"]["refresh_scopes"]
+                        and b["reason"] != "held for review" for b in plan["blocked"]))
+
+
 def review(conn, root, plan, wave, approved, output):
     """Never drop a failed target or turn a partial group into an approvable subset."""
     require(digest(plan) == approved, "changed plan")
     targets = [t for group in plan["waves"][wave] for t in group["targets"]]
     directory, spent = journal(root, wave, approved, targets)
     fresh(output)
-    index = dict(plan_sha256=approved, wave=wave, groups=[], exclusions=plan["blocked"])
+    database = conn.engine.url.database if conn is not None else None
+    index = dict(plan_sha256=approved, wave=wave, groups=[], exclusions=plan["blocked"],
+                 database=database, synthetic=database != replay.DEVELOPMENT, implementation=plan["code"])
     for group in plan["waves"][wave]:
         name = group["group"]
         entries = []
         captures = []
         for t in group["targets"]:
             cid = identity(t)
-            entry = dict(content_id=cid, item=t["item"], eligible=True, status="blocked",
+            entry = dict(content_id=cid, item=t["item"], planner_selected=True, status="blocked",
                          request=t["params"], prior_languages=t["prior_languages"])
             entries.append(entry)
             try:
@@ -355,9 +379,23 @@ def review(conn, root, plan, wave, approved, output):
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             for e in entries:
                 e.update(status="blocked", exception=str(exc) if isinstance(exc, Refused) else type(exc).__name__)
+    index["ready_for_approval"] = (database == plan["database"] and wave_ready(plan, wave, database)
+                                   and all(g["status"] == "reviewable" for g in index["groups"])
+                                   and all(e["differences"][k]["pending"] for g in index["groups"]
+                                           for e in g["targets"] for k in e["item"]["refresh_scopes"]))
+    for group in index["groups"]:
+        for entry in group["targets"]:
+            entry["application_eligible"] = index["ready_for_approval"]
     write(output, "index.json", index)
-    lines = [f"# {wave} offline review", "", f"Plan SHA-256 {approved}", "",
-             f"Index SHA-256 {digest(index)}", ""]
+    write(output, "summary.md", summary(index))
+    return index
+
+
+def summary(index):
+    label = "SYNTHETIC FIXTURE" if index["synthetic"] else index["database"]
+    decision = "Eligible for independent approval" if index["ready_for_approval"] else "Application blocked"
+    lines = [f"# {index['wave']} offline review — {label}", "", decision, "",
+             f"Plan SHA-256 {index['plan_sha256']}", "", f"Index SHA-256 {digest(index)}", ""]
     for g in index["groups"]:
         lines += [f"## {g['group']} — {g['status']}", g.get("review_sha256", "No group approval"), ""]
         for e in g["targets"]:
@@ -372,14 +410,14 @@ def review(conn, root, plan, wave, approved, output):
                 if delta["scope_changed"]:
                     lines.append(f"  - Languages {delta['prior_languages']} → {delta['languages']}")
                 if video["primary_action"] != "unchanged":
-                    lines.append(f"  - Primary {video['primary_before']} → {video['primary_after']}")
+                    lines.append(f"  - Primary {ev.canonical(video['primary_before'])} → "
+                                 f"{ev.canonical(video['primary_after'])}")
                 for r in video["rows"]:
                     if r["action"] != "unchanged":
                         lines.append(f"  - {r['action']} {'/'.join(r['identity'])} {' '.join(r['fields'])}")
-    for block in plan["blocked"]:
+    for block in index["exclusions"]:
         lines.append(f"- Held {identity(block)} — {block['reason']}")
-    write(output, "summary.md", ("\n".join(lines) + "\n").encode())
-    return index
+    return ("\n".join(lines) + "\n").encode()
 
 
 def main(argv=None):
@@ -427,6 +465,10 @@ def main(argv=None):
                             and root not in args.output.parents, "use a separate new review directory")
                     result = review(conn, root, plan, args.wave, args.plan_sha256, args.output)
                     print("Index SHA-256", digest(result))
+                    if result["ready_for_approval"]:
+                        print("Wave review digest for independent approval", digest(result))
+                    elif args.wave == "combined":
+                        return 1
                     return int(any(g["status"] != "reviewable" for g in result["groups"]))
             require(args.live and not args.output, "collection requires explicit --live")
             started = os.path.lexists(root / (args.wave + ".started")) or os.path.lexists(root / args.wave)

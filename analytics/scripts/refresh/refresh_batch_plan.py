@@ -93,7 +93,18 @@ def historical_scope(path):
     return list(tm.normalize_video_languages(params["include_video_language"]))
 
 
-def make_plan(rows, instant, hold, prior_scope, size=5):
+def implementation():
+    from analytics.scripts.common import paths
+    from app.core import database_safety
+    from scripts import local_database
+
+    files = [Path(p) for p in (__file__, planner.__file__, plan_series_refresh.__file__,
+                               paths.__file__, database_safety.__file__, local_database.__file__)]
+    files.extend(Path(__file__).with_name(name) for name in ("refresh_batch_review.py", "apply_refresh_wave.py"))
+    return {**replay.implementation(), **{p.name: sha256(p.read_bytes()).hexdigest() for p in files}}
+
+
+def make_plan(rows, instant, hold, prior_scope, size=5, *, database=replay.DEVELOPMENT):
     require(instant.utcoffset() is not None and 1 <= size <= 5, "invalid reference or group size")
     require(len(set(hold)) == len(hold) and all(type(i) is int and i > 0 for i in hold), "invalid hold list")
     by_id = {row["content_id"]: row for row in rows}
@@ -149,13 +160,11 @@ def make_plan(rows, instant, hold, prior_scope, size=5):
                                           state_sha256=r["state_sha256"]))
     counts = {k: sum(len(g["targets"]) for g in groups) for k, groups in waves.items()}
     return ev.strict_json(ev.canonical(dict(
-        database=replay.DEVELOPMENT, reference=instant.isoformat(), group_size=size, hold=sorted(hold),
+        database=database, reference=instant.isoformat(), group_size=size, hold=sorted(hold),
         inventory=inventory, blocked=blocked, waves=waves, logical_requests=counts,
         retries_per_request=tm.DEFAULT_MAX_RETRIES, due_titles=len(due),
         due_domains=sum(len(i["refresh_scopes"]) for i in due),
-        code={**replay.implementation(), **{Path(p).name: sha256(Path(p).read_bytes()).hexdigest()
-              for p in (__file__, planner.__file__, plan_series_refresh.__file__,
-                        Path(__file__).with_name("refresh_batch_review.py"))}}
+        code=implementation()
     )).encode())
 
 
@@ -165,9 +174,17 @@ def validate_plan(conn, plan, approved, wave):
     instant = ev.timestamp(plan["reference"])
     now = conn.scalar(text("SELECT transaction_timestamp()")).astimezone(timezone.utc)
     require(instant <= now, "future reference")
-    actual = make_plan(rows, instant, plan["hold"], historical_scope, plan["group_size"])
+    actual = make_plan(rows, instant, plan["hold"], historical_scope, plan["group_size"],
+                       database=plan["database"])
     require(actual == plan, "plan, code, prior scope or database changed; generate a new plan")
     current = {i["content_id"]: i for i in planner.build_refresh_plan(rows, now)}
+    if wave == "combined":
+        live_ids = [cid for cid, item in current.items()
+                    if cid not in plan["hold"] and item["refresh_scopes"] == ["series_metadata", "videos"]]
+        planned = [r["content_id"] for r in plan["inventory"]
+                   if r["content_id"] not in plan["hold"] and r["due"] == ["series_metadata", "videos"]]
+        require(set(live_ids) == set(planned),
+                "combined membership changed; replan")
     for group in plan["waves"][wave]:
         for target in group["targets"]:
             item = target["item"]

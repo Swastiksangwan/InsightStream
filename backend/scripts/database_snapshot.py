@@ -39,6 +39,11 @@ def canonical_constraint(definition):
 def snapshot(connection):
     """Hash every row ordered by PK; emit counts/hashes, never row values."""
     connection.set_session(isolation_level="REPEATABLE READ", readonly=True)
+    return transaction_snapshot(connection)
+
+
+def transaction_snapshot(connection, *, exclusions=None):
+    """Always hash all rows. Optionally hash a protected subset in the same ordered scan."""
     with connection.cursor() as cursor:
         cursor.execute("SET LOCAL statement_timeout='20s'")
         cursor.execute("SET LOCAL lock_timeout='1s'")
@@ -46,7 +51,7 @@ def snapshot(connection):
         cursor.execute("SELECT current_database(),current_setting('server_version')")
         database, version = cursor.fetchone()
         cursor.execute("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")
-        tables = {}
+        tables, protected = {}, {}
         for (table,) in cursor.fetchall():
             cursor.execute(
                 """SELECT a.attname FROM pg_index i JOIN pg_attribute a
@@ -62,12 +67,23 @@ def snapshot(connection):
                 sql.Identifier(table), sql.SQL(",").join(map(sql.Identifier, keys))
             ))
             hasher, count = hashlib.sha256(), 0
+            subset = exclusions and exclusions.get(table)
+            if subset:
+                fields, allowed = subset
+                kept, total = hashlib.sha256(), 0
             for (value,) in cursor:
                 encoded = value.encode()
-                hasher.update(len(encoded).to_bytes(8, "big"))
-                hasher.update(encoded)
+                framed = len(encoded).to_bytes(8, "big") + encoded
+                hasher.update(framed)
                 count += 1
+                if subset:
+                    row = json.loads(value)
+                    if tuple(row[k] for k in fields) not in allowed:
+                        kept.update(framed)
+                        total += 1
             tables[table] = {"rows": count, "sha256": hasher.hexdigest()}
+            if subset:
+                protected[table] = {"rows": total, "sha256": kept.hexdigest()}
         queries = {
             "columns": "SELECT table_name,column_name,ordinal_position,data_type,udt_name,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,3",
             "constraints": "SELECT r.relname,c.conname,c.contype,pg_get_constraintdef(c.oid),c.convalidated FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid JOIN pg_namespace n ON n.oid=r.relnamespace WHERE n.nspname='public' ORDER BY 1,2",
@@ -108,6 +124,7 @@ def snapshot(connection):
         "schema_object_counts": {key: len(value) for key, value in schema.items()},
         "sequences": sequences, "sequences_sha256": digest(sequences),
         "migration_management": management,
+        **({"protected_tables": protected} if exclusions is not None else {}),
     }
 
 
